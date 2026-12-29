@@ -67,7 +67,7 @@ export const idDe = (t) => (t.match(/(?:recibir|grupo)\/([\w-]{15,})/) || t.matc
 
 /* ---------- conectar ---------- */
 const guardaLoc = () => D.escribir('local', { id: 'drive', ...N.loc });
-export async function iniciar() { if (!hay) return; N.loc = (await D.leer('local', 'drive')) || {}; (await D.todos('local')).forEach((x) => { if (x.id.startsWith('txt|')) pend.add(x.id.slice(4)); }); if (N.cuenta) { pone(vale() ? 'guardado' : 'reconectar'); if (vale()) { registrar(); pronto(100); } } }
+export async function iniciar() { if (!hay) return; N.loc = (await D.leer('local', 'drive')) || {}; (await D.todos('local')).forEach((x) => { if (x.id.startsWith('txt|')) pend.add(x.id.slice(4)); }); if (N.cuenta) { pone(vale() ? 'guardado' : 'reconectar'); registrar(); if (vale()) pronto(100); } }
 /** Entra con Google. pideCarpeta() se llama la primera vez: devuelve el id elegido, o '' para crear una. */
 export async function conectar(pideCarpeta) {
   await token(!vale()); const u = (await js('about?fields=user(displayName,emailAddress)')).user;
@@ -91,7 +91,11 @@ export async function salir() { await D.vaciar(); ls('ae-cuenta', null); ls('ae-
 
 /* ---------- registro de ingresos (solo correo, nombre y hora) ---------- */
 export const registra = !!REGISTRO;
-export async function registrar() { if (!REGISTRO || !N.cuenta) return; const d = `${N.cuenta.correo} ${D.hoy()}`; if (ls('ae-reg') === d) return; try { await fetch(REGISTRO, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ correo: N.cuenta.correo, nombre: N.cuenta.nombre }) }); ls('ae-reg', d); } catch { /* se intenta la próxima vez */ } }
+/** Anota el ingreso una vez por día. Solo se da por hecho si la planilla contesta «ok»; si no, se prueba de nuevo la próxima vez. */
+export async function registrar() {
+  if (!REGISTRO || !N.cuenta) return; const d = `${N.cuenta.correo} ${D.hoy()}`; if (ls('ae-reg2') === d) return (N.reg = 'ok');
+  try { const r = await fetch(REGISTRO, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ correo: N.cuenta.correo, nombre: N.cuenta.nombre }) }), t = (await r.text()).trim(); if (t !== 'ok') throw new Error(t.slice(0, 80)); ls('ae-reg2', d); N.reg = 'ok'; } catch (e) { N.reg = 'mal'; console.warn('No se pudo registrar el ingreso', e); } return N.reg;
+}
 export async function planilla() { if (!PLANILLA || !N.cuenta) return ''; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(N.cuenta.correo.toLowerCase())))].map((b) => b.toString(16).padStart(2, '0')).join(''); return ADMIN.includes(h) ? PLANILLA : ''; }
 
 /* ---------- sincronizar ---------- */
