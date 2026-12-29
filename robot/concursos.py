@@ -25,7 +25,7 @@ def pagina(url, seña):
 def renglones(h):
     """Texto en renglones; los enlaces quedan como «[[dirección|texto]]»."""
     h = re.sub(r'(?is)<(script|style|noscript|head)\b.*?</\1>', ' ', h)
-    h = re.sub(r'(?is)<a\b[^>]*?href\s*=\s*["\']([^"\']*)["\'][^>]*>(.*?)</a>', lambda m: f'\n[[{m[1]}|{re.sub(r"(?s)<[^>]+>", " ", m[2])}]]\n', h)
+    h = re.sub(r'(?is)<a\b[^>]*?href\s*=\s*["\']([^"\']*)["\'][^>]*>(.*?)</a>', lambda m: '\n[[' + m[1].strip() + '|' + re.sub(r'\s+', ' ', re.sub(r'(?s)<[^>]+>', ' ', m[2])).strip() + ']]\n', h)
     h = re.sub(r'(?i)<br\s*/?>|</?(div|p|li|h\d|span|section|article|td|tr|ul|button)\b[^>]*>', '\n', h)
     return [x for x in (re.sub(r'\s+', ' ', l).strip() for l in html.unescape(re.sub(r'(?s)<[^>]+>', ' ', h)).split('\n')) if x]
 

@@ -48,7 +48,7 @@ export async function agregar(file, avance, extra = {}) {
   const p = { id: '', doc: id };
   if (e === 'pdf') {
     let pdf; try { pdf = await pdfjs.getDocument(opc(new Uint8Array(await file.arrayBuffer()))).promise; } catch (x) { throw new Error(x?.name === 'PasswordException' ? `«${file.name}» tiene contraseña.` : `«${file.name}» está dañado o no es un PDF.`); }
-    d.paginas = pdf.numPages; const c = await dibujarPdf(pdf, 1, 260); d.tapa = c.toDataURL('image/jpeg', .75);
+    d.paginas = pdf.numPages; if (!extra.tipo) d.tipo = detectar(nombre, d.paginas); const c = await dibujarPdf(pdf, 1, 260); d.tapa = c.toDataURL('image/jpeg', .75);
     for (let n = 1; n <= pdf.numPages; n++) { avance?.(n, pdf.numPages); const g = await pdf.getPage(n), v = g.getViewport({ scale: 1 }); const w = await palabrasPdf(g, v); txt.push({ ...p, id: `${id}|${n}`, p: n, r: v.height / v.width, pal: w }); g.cleanup(); if (txt.length === 40) await guardar('texto', ...txt.splice(0)); }
     pdf.loadingTask.destroy();
   } else if (IMG.includes(e)) {

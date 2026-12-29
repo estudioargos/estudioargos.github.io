@@ -7,9 +7,11 @@ const ALC = 'https://www.googleapis.com/auth/drive.file', API = 'https://www.goo
 export const N = { estado: '', cuenta: null, cambio: null, mezclado: null, loc: {} };
 const pone = (e, d = '') => { if (N.estado === e && N.detalle === d) return; N.estado = e; N.detalle = d; N.cambio?.(); };
 const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
-let tok = null; try { tok = JSON.parse(sessionStorage.getItem('ae-t')); } catch { /* sin sesión guardada */ }
+// el permiso dura una hora y vale para todas las pestañas de este navegador
+let tok = null; const leeTok = () => { try { const t = JSON.parse(localStorage.getItem('ae-t')); if (t?.exp > Date.now()) tok = t; } catch { /* sin sesión guardada */ } }; leeTok(); try { sessionStorage.removeItem('ae-t'); } catch { /* nada */ }
 N.cuenta = ls('ae-cuenta');
-const vale = () => tok && tok.exp > Date.now() + 60000;
+const vale = () => { if (!(tok && tok.exp > Date.now() + 60000) && N.cuenta) leeTok(); return tok && tok.exp > Date.now() + 60000; };
+addEventListener('storage', (e) => { if (e.key !== 'ae-t' || !e.newValue || !N.cuenta) return; leeTok(); if (N.estado === 'reconectar' && vale()) { pone('guardando'); pronto(500); } });
 export class SinSesion extends Error { constructor() { super('Para seguir, vuelva a conectar con Google.'); } }
 
 /* ---------- entrar ---------- */
@@ -23,14 +25,14 @@ export async function token(forzar) {
       callback: (r) => {
         if (r.error) return mal(new Error(r.error === 'access_denied' ? 'No se pudo entrar: falta el permiso, o su cuenta todavía no está autorizada. Pídale a un administrador que la agregue.' : 'Google no permitió entrar: ' + r.error));
         if (!google.accounts.oauth2.hasGrantedAllScopes(r, ALC)) return mal(new Error('Para usar Argos Estudio hay que tildar el permiso de Drive.'));
-        tok = { t: r.access_token, exp: Date.now() + r.expires_in * 1000 }; try { sessionStorage.setItem('ae-t', JSON.stringify(tok)); } catch { /* seguirá en memoria */ } ok(tok.t); },
+        tok = { t: r.access_token, exp: Date.now() + r.expires_in * 1000 }; try { localStorage.setItem('ae-t', JSON.stringify(tok)); } catch { /* seguirá en memoria */ } ok(tok.t); },
       error_callback: (e) => mal(new Error(e?.type === 'popup_failed_to_open' ? 'El navegador bloqueó la ventana de Google. Permita las ventanas emergentes para esta página.' : 'Se cerró la ventana de Google antes de terminar.')) }).requestAccessToken();
   });
 }
 async function pedir(u, o = {}) {
   if (!vale()) { pone('reconectar'); throw new SinSesion(); }
   let r; try { r = await fetch(u.startsWith('https') ? u : API + u, { ...o, headers: { Authorization: 'Bearer ' + tok.t, ...o.headers } }); } catch { pone('sin internet'); throw Object.assign(new Error('No hay conexión con Drive.'), { red: 1 }); }
-  if (r.status === 401) { tok = null; pone('reconectar'); throw new SinSesion(); }
+  if (r.status === 401) { tok = null; try { localStorage.removeItem('ae-t'); } catch { /* nada */ } pone('reconectar'); throw new SinSesion(); }
   if (!r.ok) { const j = await r.json().catch(() => null), m = j?.error?.errors?.[0]?.reason || ''; throw Object.assign(new Error(/storageQuota/.test(m) ? 'Su Google Drive está lleno.' : r.status === 404 ? 'No se encontró el archivo en Drive, o no tiene acceso.' : `Drive respondió con un error (${r.status}${m ? ', ' + m : ''}).`), { codigo: r.status }); }
   return r;
 }
@@ -69,7 +71,7 @@ export async function iniciar() { if (!hay) return; N.loc = (await D.leer('local
 /** Entra con Google. pideCarpeta() se llama la primera vez: devuelve el id elegido, o '' para crear una. */
 export async function conectar(pideCarpeta) {
   await token(!vale()); const u = (await js('about?fields=user(displayName,emailAddress)')).user;
-  if (N.cuenta && N.cuenta.correo !== u.emailAddress) { tok = null; try { sessionStorage.removeItem('ae-t'); } catch { /* nada */ } throw new Error(`En esta computadora está abierta la sesión de ${N.cuenta.correo}. Ciérrela antes de entrar con otra cuenta.`); }
+  if (N.cuenta && N.cuenta.correo !== u.emailAddress) { tok = null; try { localStorage.removeItem('ae-t'); } catch { /* nada */ } throw new Error(`En esta computadora está abierta la sesión de ${N.cuenta.correo}. Ciérrela antes de entrar con otra cuenta.`); }
   if (!N.loc.datos) {
     const [f] = await buscar('datos');
     if (f) { N.loc.datos = f.id; N.loc.sub = f.parents?.[0]; N.loc.carpeta = (await ficha(N.loc.sub, 'parents').catch(() => null))?.parents?.[0]; }
@@ -85,7 +87,7 @@ export async function mudar(c) {
   N.loc.carpeta = c; await guardaLoc();
 }
 export async function nombreCarpeta() { try { return (await ficha(N.loc.carpeta, 'name')).name; } catch { return ''; } }
-export async function salir() { await D.vaciar(); ls('ae-cuenta', null); ls('ae-reg', null); try { sessionStorage.removeItem('ae-t'); } catch { /* nada */ } tok = null; N.cuenta = null; N.loc = {}; rem = null; pend.clear(); }
+export async function salir() { await D.vaciar(); ls('ae-cuenta', null); ls('ae-reg', null); try { localStorage.removeItem('ae-t'); } catch { /* nada */ } tok = null; N.cuenta = null; N.loc = {}; rem = null; pend.clear(); }
 
 /* ---------- registro de ingresos (solo correo, nombre y hora) ---------- */
 export const registra = !!REGISTRO;

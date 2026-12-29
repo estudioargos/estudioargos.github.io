@@ -59,14 +59,17 @@ export const fecha = (iso) => iso ? new Date(iso + 'T12:00').toLocaleDateString(
 
 // Solo se admiten estas etiquetas en los resúmenes, vengan de donde vengan
 const OK = { P: 'p', DIV: 'p', H1: 'h2', H2: 'h2', H3: 'h3', H4: 'h3', B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', UL: 'ul', OL: 'ol', LI: 'li', BR: 'br' };
+// Origen de cada párrafo (ver origen.js)
+const ab = (n) => /^\d{1,6}$/.test(n.dataset.a) && /^\d{1,6}$/.test(n.dataset.b) ? ` data-a="${n.dataset.a}" data-b="${n.dataset.b}"` : '';
+const orig = (n) => `${/^[txmco]$/.test(n.dataset.t) ? ` data-t="${n.dataset.t}"` : ''}${/^[\w:-]{1,90}$/.test(n.dataset.o) && +n.dataset.op > 0 ? ` data-o="${n.dataset.o}" data-op="${parseInt(n.dataset.op, 10)}"${ab(n)}` : ''}`;
 export function limpiar(html) {
   const d = new DOMParser().parseFromString(html || '', 'text/html');
   const v = (n) => {
     if (n.nodeType === 3) return esc(n.data);
     if (n.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(n.tagName)) return '';
     const h = [...n.childNodes].map(v).join('');
-    if (n.tagName === 'SPAN' && n.classList.contains('ci')) return `<span class="ci" contenteditable="false" data-doc="${esc(n.dataset.doc)}" data-p="${parseInt(n.dataset.p, 10) || 1}">${esc(n.textContent)}</span>`;
-    const t = OK[n.tagName]; return !t ? h : t === 'br' ? '<br>' : `<${t}>${h}</${t}>`;
+    if (n.tagName === 'SPAN' && n.classList.contains('ci')) return `<span class="ci" contenteditable="false" data-doc="${esc(n.dataset.doc)}" data-p="${parseInt(n.dataset.p, 10) || 1}"${ab(n)}>${esc(n.textContent)}</span>`;
+    const t = OK[n.tagName]; return !t ? h : t === 'br' ? '<br>' : `<${t}${/^(p|h2|h3|li)$/.test(t) ? orig(n) : ''}>${h}</${t}>`;
   };
   return [...d.body.childNodes].map(v).join('');
 }
@@ -161,7 +164,9 @@ export async function restaurar(f) {
 
 export const TIPOS = ['Norma', 'Fallo', 'Doctrina', 'Caso', 'Apunte'];
 /** Tipo de documento según el nombre. */
-export const detectar = (n) => { n = n.toLowerCase().replace(/_/g, ' '); return /fallo|sentencia|c\.? ?s\.? ?j\b|c[aá]mara|recurso| c\/ | s\/ /.test(n) ? 'Fallo' : /\bley(es)?\b|decreto|resoluci|constituci|c[oó]digo|reglamento/.test(n) ? 'Norma' : /examen|\bcasos?\b|oposici|consigna/.test(n) ? 'Caso' : /art[ií]culo|libro|revista|doctrina|cap[ií]tulo|manual|tratado|derecho/.test(n) ? 'Doctrina' : 'Apunte'; };
+export const detectarViejo = (n) => { n = n.toLowerCase().replace(/_/g, ' '); return /fallo|sentencia|c\.? ?s\.? ?j\b|c[aá]mara|recurso| c\/ | s\/ /.test(n) ? 'Fallo' : /\bley(es)?\b|decreto|resoluci|constituci|c[oó]digo|reglamento/.test(n) ? 'Norma' : /examen|\bcasos?\b|oposici|consigna/.test(n) ? 'Caso' : /art[ií]culo|libro|revista|doctrina|cap[ií]tulo|manual|tratado|derecho/.test(n) ? 'Doctrina' : 'Apunte'; };
+export const detectar = (n, pags = 0) => { n = n.toLowerCase().replace(/_/g, ' '); if (/coment(ad|ari)|tratado|manual|garant[ií]as|parte (general|especial)|garantismo|curso de/.test(n) && !/^(ley|decreto)\b/.test(n)) return 'Doctrina'; const v = detectarViejo(n);
+  if (v === 'Norma' && !/^\s*(texto |nueva? )?(c[oó]digo|constituci[oó]n|ley|decreto|resoluci|reglamento)|\b(ley|decreto|resoluci[oó]n)\s*(provincial |nacional )?(n[°ºo.]*\s*)?\d/.test(n)) return pags > 60 ? 'Doctrina' : 'Apunte'; return v === 'Apunte' && pags >= 60 && !/apunte|resumen|clase|notas/.test(n) || (v === 'Apunte' && pags >= 30 && / - /.test(n)) ? 'Doctrina' : v; };
 
 /* Lo que viene de afuera (copias, Drive, otras personas) se rearma campo por campo: nada más entra. */
 const ID = /^[\w:-]{1,90}(\|\d{1,6})?$/, id_ = (x) => typeof x === 'string' && ID.test(x) ? x : '', T = (x, n = 2e5) => typeof x === 'string' ? x.slice(0, n) : '', N = (x, d = 0) => Number.isFinite(+x) && x !== null ? +x : d, FE = (x) => /^\d{4}-\d\d-\d\d$/.test(x) ? x : '';
@@ -176,7 +181,7 @@ export function sanear(a, x) {
     case 'resumenes': return { ...b, titulo: T(x.titulo, 300), html: limpiar(T(x.html, 5e6)), mats: (Array.isArray(x.mats) ? x.mats : []).map(id_).filter(Boolean), doc: id_(x.doc), tema: id_(x.tema), creado: N(x.creado) };
     case 'temas': return { ...b, conc: en(x.conc, 0, 2, 1), nombre: T(x.nombre, 300), av: [0, 25, 50, 75, 100].includes(x.av) ? x.av : 0, orden: N(x.orden) };
     case 'tarjetas': return { ...b, preg: T(x.preg), resp: T(x.resp), tema: id_(x.tema), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), vence: FE(x.vence) || hoy(), int: N(x.int), fac: N(x.fac, 2.5), reps: N(x.reps) };
-    case 'ajustes': { const k = { examen: FE, titulo: FE, concurso: (v) => en(v, 0, 2, 1), pide: (v) => [0, 1, 2].map((i) => v?.[i] == null ? null : N(v[i])), copia: N, modo: (v) => en(v, 0, 2, 2), vistos: (v) => (Array.isArray(v) ? v : []).slice(-400).map((q) => T(q, 200)), meta: (v) => (Array.isArray(v) ? v : []).filter((q) => FE(q?.desde)).map((q) => ({ desde: q.desde, min: en(q.min, 5, 600, 30) })), semana: (v) => [0, 1, 2, 3, 4, 5, 6].map((i) => T(v?.[i], 200)), ancho: (v) => en(v, 24, 68, 50), planc: PLN, auto: (v) => (Array.isArray(v) ? v : []).filter((q) => dr(q?.g)).slice(0, 50).map((q) => ({ g: q.g, ti: (Array.isArray(q.ti) ? q.ti : []).filter((t) => TIPOS.includes(t)), ya: (Array.isArray(q.ya) ? q.ya : []).map(id_).filter(Boolean).slice(0, 5000), con: (Array.isArray(q.con) ? q.con : []).slice(0, 200).map((c) => T(c, 200)) })), grupos: (v) => (Array.isArray(v) ? v : []).filter((q) => dr(q?.f)).slice(0, 100).map((q) => ({ f: q.f, n: T(q.n, 120), mio: q.mio ? 1 : 0 })) }[id]; return k ? { ...b, v: k(x.v) } : null; }
+    case 'ajustes': { const k = { examen: FE, titulo: FE, concurso: (v) => en(v, 0, 2, 1), pide: (v) => [0, 1, 2].map((i) => v?.[i] == null ? null : N(v[i])), copia: N, modo: (v) => en(v, 0, 2, 2), vistos: (v) => (Array.isArray(v) ? v : []).slice(-400).map((q) => T(q, 200)), meta: (v) => (Array.isArray(v) ? v : []).filter((q) => FE(q?.desde)).map((q) => ({ desde: q.desde, min: en(q.min, 5, 600, 30) })), semana: (v) => [0, 1, 2, 3, 4, 5, 6].map((i) => T(v?.[i], 200)), ancho: (v) => en(v, 24, 68, 50), planc: PLN, auto: (v) => (Array.isArray(v) ? v : []).filter((q) => dr(q?.g)).slice(0, 50).map((q) => ({ g: q.g, ti: (Array.isArray(q.ti) ? q.ti : []).filter((t) => TIPOS.includes(t)), ya: (Array.isArray(q.ya) ? q.ya : []).map(id_).filter(Boolean).slice(0, 5000), con: (Array.isArray(q.con) ? q.con : []).slice(0, 200).map((c) => T(c, 200)) })), notas: (v) => en(v, 0, 3, 1), gmar: (v) => (Array.isArray(v) ? v : []).filter((q) => /^[\w-]{10,120}\|[0-9a-f]{64}$/.test(q)).slice(0, 2000), grupos: (v) => (Array.isArray(v) ? v : []).filter((q) => dr(q?.f)).slice(0, 100).map((q) => ({ f: q.f, n: T(q.n, 120), mio: q.mio ? 1 : 0 })) }[id]; return k ? { ...b, v: k(x.v) } : null; }
     case 'compartidos': return { ...b, titulo: T(x.titulo, 300), con: (Array.isArray(x.con) ? x.con : []).map((c) => T(c, 200)), que: T(x.que, 600), file: dr(x.file), fecha: N(x.fecha) };
     case 'texto': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), r: N(x.r, 1.414), ocr: x.ocr ? 1 : undefined, pal: (Array.isArray(x.pal) ? x.pal : []).map((w) => ({ t: T(w?.t, 400), x: N(w?.x), y: N(w?.y), w: N(w?.w), h: N(w?.h), ...(w?.g ? { g: 1 } : {}) })) };
     case 'lecturas': return FE(x.fecha) ? { ...b, fecha: x.fecha, min: en(x.min, 0, 1440, 0), tema: T(x.tema, 1000), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), pags: en(x.pags, 0, 1e5, 0), auto: x.auto ? 1 : 0 } : null;
