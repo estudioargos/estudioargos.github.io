@@ -29,7 +29,10 @@ label{display:grid;gap:5px}label.r{display:flex;align-items:center;gap:9px}
 #nav a .n{margin-left:auto;background:#fff;color:var(--ac);border-radius:9px;padding:0 7px;font-size:13px}
 .marca{display:flex;gap:11px;align-items:center;padding:0 6px 18px;font:500 19px/1.1 Ubuntu}.marca img{background:#fff;border-radius:8px;width:48px;padding:7px 4px}.marca small{display:block;color:inherit;opacity:.85;font-weight:400}
 .chico #nav{width:64px;align-items:center}.chico #nav a span,.chico .marca span{display:none}.chico .marca{padding:0 0 12px}.chico #nav a{padding:11px;position:relative}.chico #nav a .n{display:none}
-#main{flex:1;display:flex;flex-direction:column;height:100%;overflow:hidden}.carga{margin:auto;color:var(--tenue)}
+#der{flex:1;display:flex;flex-direction:column;height:100%}#main{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#alerta{background:#fff4d6;border-bottom:1px solid #ecd28c;padding:9px 20px;display:flex;gap:12px;align-items:center;flex:none}#alerta .btn{min-height:32px;padding:4px 11px}
+.modos{display:grid;gap:4px;margin:0 0 12px;padding:4px;border-radius:9px;background:#0000002e}.modos button{border:0;background:none;color:inherit;border-radius:6px;padding:7px 10px;text-align:left}.modos button:hover{background:#ffffff14}.modos .on{background:#fff;color:var(--ac);font-weight:500}.chico .modos{display:none}
+.lm{max-height:230px;overflow:auto;border:1px solid var(--linea);border-radius:7px;padding:8px 12px;display:grid;gap:7px}.tl td:last-child select{min-width:210px}.carga{margin:auto;color:var(--tenue)}
 .top{min-height:58px;background:var(--papel);border-bottom:1px solid var(--linea);padding:8px 20px;display:flex;align-items:center;gap:10px;flex:none}
 .pg{padding:26px 32px 40px;flex:1;overflow:auto}.an{max-width:1240px}
 .blk{background:var(--papel);border:1px solid var(--linea);border-radius:9px;padding:18px 20px}.g{display:grid;gap:16px}
@@ -70,3 +73,4 @@ details summary{cursor:pointer;color:var(--ac);padding:4px 0}details p{margin-to
 .ley{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--tenue)}.ley i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .nums{display:grid;grid-template-columns:1fr 1fr;gap:16px}.nums b{display:block;font:300 30px/1.2 Ubuntu;color:var(--ac)}
 .cal .exm{border:2px solid var(--rojo)!important}.dos{grid-template-columns:1fr 1fr;gap:12px}.tf{border-collapse:collapse;width:100%}.tf th{text-align:left;font-weight:500;font-size:13px;color:var(--tenue);position:sticky;top:0;background:#fff}.tf td,.tf th{padding:5px 6px;border-bottom:1px solid var(--linea)}.tf input{padding:5px 6px;min-height:34px;width:136px}
+.tf input[type=checkbox]{width:16px;min-height:0;padding:0;flex:none}
