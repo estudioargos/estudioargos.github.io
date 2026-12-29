@@ -1,6 +1,7 @@
 // Google Drive: cada persona guarda en el suyo. Permiso «drive.file»: solo los archivos que crea el programa o que la persona elige.
 import * as D from './datos.js';
 import { CLIENTE } from './config.js';
+import { REGISTRO, PLANILLA, ADMIN } from './accesos.js';
 export const hay = !!CLIENTE;
 const ALC = 'https://www.googleapis.com/auth/drive.file', API = 'https://www.googleapis.com/drive/v3/', SUB = 'https://www.googleapis.com/upload/drive/v3/files', CARP = 'application/vnd.google-apps.folder', APP = CLIENTE.split('-')[0];
 export const N = { estado: '', cuenta: null, cambio: null, mezclado: null, loc: {} };
@@ -49,21 +50,22 @@ const crearCarpeta = (name, parents, p) => js('files?fields=id', { method: 'POST
 const buscar = async (p) => (await js(`files?spaces=drive&orderBy=createdTime&fields=files(id,parents,version)&q=${encodeURIComponent(`appProperties has { key='argos' and value='${p}' } and trashed=false and 'me' in owners`)}`)).files;
 
 /* ---------- ventana de Drive ---------- */
-export async function elegir({ carpeta, ids, varios, titulo }) {
+export async function elegir({ carpeta, ids, varios, titulo, dentro, tipos }) {
   await token(); await guion('https://apis.google.com/js/api.js'); await new Promise((ok, mal) => gapi.load('picker', { callback: ok, onerror: () => mal(new Error('No se pudo abrir la ventana de Drive.')) }));
   return new Promise((ok) => {
-    const P = google.picker, v = new P.DocsView(carpeta ? P.ViewId.FOLDERS : P.ViewId.DOCS); v.setIncludeFolders(!ids); if (carpeta) v.setSelectFolderEnabled(true).setMimeTypes(CARP); if (ids) v.setFileIds(ids);
+    const P = google.picker, v = new P.DocsView(carpeta ? P.ViewId.FOLDERS : P.ViewId.DOCS); v.setIncludeFolders(!ids); if (carpeta) v.setSelectFolderEnabled(true).setMimeTypes(CARP); if (ids) v.setFileIds(ids); if (dentro) v.setParent(dentro); if (tipos) v.setMimeTypes(tipos);
     const b = new P.PickerBuilder().setAppId(APP).setOAuthToken(tok.t).setLocale('es').setOrigin(location.origin).setTitle(titulo).addView(v).setCallback((r) => { const a = r[P.Response.ACTION]; if (a === P.Action.PICKED) ok(r[P.Response.DOCUMENTS].map((x) => x[P.Document.ID])); else if (a === P.Action.CANCEL) ok([]); });
     if (varios) b.enableFeature(P.Feature.MULTISELECT_ENABLED); b.build().setVisible(true);
   });
 }
 /** Acceso a un archivo por su ID: si el programa todavía no lo tiene, la persona lo confirma en la ventana de Drive. */
 export async function acceso(id, titulo) { await token(); try { return await ficha(id); } catch (e) { if (![403, 404].includes(e.codigo)) throw e; } const [x] = await elegir({ ids: id, titulo }); return x ? ficha(x) : null; }
+export const esCarpeta = (t) => (t.match(/\/folders\/([\w-]{15,})/) || [])[1];
 export const idDe = (t) => (t.match(/recibir\/([\w-]{15,})/) || t.match(/\/(?:d|folders)\/([\w-]{15,})/) || t.match(/[?&]id=([\w-]{15,})/) || t.trim().match(/^([\w-]{20,})$/) || [])[1];
 
 /* ---------- conectar ---------- */
 const guardaLoc = () => D.escribir('local', { id: 'drive', ...N.loc });
-export async function iniciar() { if (!hay) return; N.loc = (await D.leer('local', 'drive')) || {}; (await D.todos('local')).forEach((x) => { if (x.id.startsWith('txt|')) pend.add(x.id.slice(4)); }); if (N.cuenta) { pone(vale() ? 'guardado' : 'reconectar'); if (vale()) pronto(100); } }
+export async function iniciar() { if (!hay) return; N.loc = (await D.leer('local', 'drive')) || {}; (await D.todos('local')).forEach((x) => { if (x.id.startsWith('txt|')) pend.add(x.id.slice(4)); }); if (N.cuenta) { pone(vale() ? 'guardado' : 'reconectar'); if (vale()) { registrar(); pronto(100); } } }
 /** Entra con Google. pideCarpeta() se llama la primera vez: devuelve el id elegido, o '' para crear una. */
 export async function conectar(pideCarpeta) {
   await token(!vale()); const u = (await js('about?fields=user(displayName,emailAddress)')).user;
@@ -74,7 +76,7 @@ export async function conectar(pideCarpeta) {
     else { const e = await pideCarpeta(); if (e === null) return false; const c = e || (await crearCarpeta('Argos Estudio', null, 'carpeta')).id; N.loc.carpeta = c; await armar(); }
     await guardaLoc();
   }
-  N.cuenta = { correo: u.emailAddress, nombre: u.displayName }; ls('ae-cuenta', N.cuenta); pone('guardando'); await sincronizar(true); return true;
+  N.cuenta = { correo: u.emailAddress, nombre: u.displayName }; ls('ae-cuenta', N.cuenta); registrar(); pone('guardando'); await sincronizar(true); return true;
 }
 async function armar() { N.loc.sub = (await crearCarpeta('Datos de Argos Estudio (no modificar)', [N.loc.carpeta], 'sub')).id; N.loc.datos = (await subir(json({ programa: 'Argos Estudio', version: 2, datos: {} }), { name: 'datos.json', parents: [N.loc.sub], appProperties: { argos: 'datos' } })).id; }
 export async function mudar(c) {
@@ -83,7 +85,12 @@ export async function mudar(c) {
   N.loc.carpeta = c; await guardaLoc();
 }
 export async function nombreCarpeta() { try { return (await ficha(N.loc.carpeta, 'name')).name; } catch { return ''; } }
-export async function salir() { await D.vaciar(); ls('ae-cuenta', null); try { sessionStorage.removeItem('ae-t'); } catch { /* nada */ } tok = null; N.cuenta = null; N.loc = {}; rem = null; pend.clear(); }
+export async function salir() { await D.vaciar(); ls('ae-cuenta', null); ls('ae-reg', null); try { sessionStorage.removeItem('ae-t'); } catch { /* nada */ } tok = null; N.cuenta = null; N.loc = {}; rem = null; pend.clear(); }
+
+/* ---------- registro de ingresos (solo correo, nombre y hora) ---------- */
+export const registra = !!REGISTRO;
+export async function registrar() { if (!REGISTRO || !N.cuenta) return; const d = `${N.cuenta.correo} ${D.hoy()}`; if (ls('ae-reg') === d) return; try { await fetch(REGISTRO, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ correo: N.cuenta.correo, nombre: N.cuenta.nombre }) }); ls('ae-reg', d); } catch { /* se intenta la próxima vez */ } }
+export async function planilla() { if (!PLANILLA || !N.cuenta) return ''; const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(N.cuenta.correo.toLowerCase())))].map((b) => b.toString(16).padStart(2, '0')).join(''); return ADMIN.includes(h) ? PLANILLA : ''; }
 
 /* ---------- sincronizar ---------- */
 let rem = null, reloj, andando = null, otra = false; const pend = new Set();

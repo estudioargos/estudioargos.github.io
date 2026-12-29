@@ -1,11 +1,11 @@
 // Datos: el navegador guarda una copia de trabajo (IndexedDB). Con cuenta de Google, nube.js la lleva al Drive de la persona.
-export const ALM = ['docs', 'archivos', 'texto', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos'];
-export const SINC = ['docs', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos'];
+export const ALM = ['docs', 'archivos', 'texto', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos', 'lecturas', 'tareas', 'materias'];
+export const SINC = ['docs', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos', 'lecturas', 'tareas', 'materias'];
 export const gancho = { cambio: null };
 let bd;
 export function abrir() {
   return new Promise((ok, mal) => {
-    const r = indexedDB.open('argos-estudio', 2);
+    const r = indexedDB.open('argos-estudio', 3);
     r.onupgradeneeded = () => [...ALM, 'borrados', 'local'].forEach((a) => {
       if (r.result.objectStoreNames.contains(a)) return;
       const s = r.result.createObjectStore(a, { keyPath: 'id' });
@@ -130,20 +130,27 @@ export async function restaurar(f) {
   return n;
 }
 
+export const TIPOS = ['Norma', 'Fallo', 'Doctrina', 'Caso', 'Apunte'];
+/** Tipo de documento según el nombre (de Rumbo a fiscal). */
+export const detectar = (n) => { n = n.toLowerCase().replace(/_/g, ' '); return /fallo|sentencia|c\.? ?s\.? ?j\b|c[aá]mara|recurso| c\/ | s\/ /.test(n) ? 'Fallo' : /\bley(es)?\b|decreto|resoluci|constituci|c[oó]digo|reglamento/.test(n) ? 'Norma' : /examen|\bcasos?\b|oposici|consigna/.test(n) ? 'Caso' : /art[ií]culo|libro|revista|doctrina|cap[ií]tulo|manual|tratado|derecho/.test(n) ? 'Doctrina' : 'Apunte'; };
+
 /* Lo que viene de afuera (copias, Drive, otras personas) se rearma campo por campo: nada más entra. */
 const ID = /^[\w:-]{1,90}(\|\d{1,6})?$/, id_ = (x) => typeof x === 'string' && ID.test(x) ? x : '', T = (x, n = 2e5) => typeof x === 'string' ? x.slice(0, n) : '', N = (x, d = 0) => Number.isFinite(+x) && x !== null ? +x : d, FE = (x) => /^\d{4}-\d\d-\d\d$/.test(x) ? x : '';
 const en = (x, a, b, d) => { const n = Math.round(N(x, d)); return n >= a && n <= b ? n : d; }, dr = (x) => typeof x === 'string' && /^[\w-]{10,120}$/.test(x) ? x : undefined;
 export function sanear(a, x) {
   if (!x || typeof x !== 'object') return null; const id = a === 'ajustes' || a === 'borrados' ? (/^[\w:|-]{1,140}$/.test(x.id) ? x.id : '') : id_(x.id); if (!id) return null; const b = { id, mod: N(x.mod) }; if (x.de) b.de = T(x.de, 120); if (x.imp) b.imp = N(x.imp);
   switch (a) {
-    case 'docs': return { ...b, nombre: T(x.nombre, 300) || 'Documento', ext: /^[a-z]{3,4}$/.test(x.ext) ? x.ext : 'pdf', mime: T(x.mime, 120), tam: N(x.tam), creado: N(x.creado), visto: N(x.visto) || undefined, ultima: en(x.ultima, 1, 1e5, 1), paginas: en(x.paginas, 1, 1e5, 1), temas: (Array.isArray(x.temas) ? x.temas : []).map(id_).filter(Boolean), tapa: /^data:image\/jpeg;base64,[\w+/=]+$/.test(x.tapa) ? x.tapa : '', drive: dr(x.drive), propio: x.propio ? 1 : 0, txt: dr(x.txt), txtv: N(x.txtv) || undefined };
+    case 'docs': return { ...b, nombre: T(x.nombre, 300) || 'Documento', ext: /^[a-z]{3,4}$/.test(x.ext) ? x.ext : 'pdf', mime: T(x.mime, 120), tam: N(x.tam), creado: N(x.creado), visto: N(x.visto) || undefined, ultima: en(x.ultima, 1, 1e5, 1), paginas: en(x.paginas, 1, 1e5, 1), temas: (Array.isArray(x.temas) ? x.temas : []).map(id_).filter(Boolean), tipo: TIPOS.includes(x.tipo) ? x.tipo : '', tapa: /^data:image\/jpeg;base64,[\w+/=]+$/.test(x.tapa) ? x.tapa : '', drive: dr(x.drive), propio: x.propio ? 1 : 0, txt: dr(x.txt), txtv: N(x.txtv) || undefined };
     case 'marcas': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), color: en(x.color, 1, 5, 1), rec: x.rec ? 1 : 0, r: (Array.isArray(x.r) ? x.r : []).filter((q) => Array.isArray(q) && q.length === 4).map((q) => q.map((n) => N(n))), t: T(x.t), nota: T(x.nota), tema: id_(x.tema), creado: N(x.creado) };
     case 'resumenes': return { ...b, titulo: T(x.titulo, 300), html: limpiar(T(x.html, 5e6)), doc: id_(x.doc), tema: id_(x.tema), creado: N(x.creado) };
     case 'temas': return { ...b, conc: en(x.conc, 0, 2, 1), nombre: T(x.nombre, 300), av: [0, 25, 50, 75, 100].includes(x.av) ? x.av : 0, orden: N(x.orden) };
     case 'tarjetas': return { ...b, preg: T(x.preg), resp: T(x.resp), tema: id_(x.tema), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), vence: FE(x.vence) || hoy(), int: N(x.int), fac: N(x.fac, 2.5), reps: N(x.reps) };
-    case 'ajustes': { const k = { examen: FE, titulo: FE, concurso: (v) => en(v, 0, 2, 1), pide: (v) => [0, 1, 2].map((i) => v?.[i] == null ? null : N(v[i])), copia: N, ancho: (v) => en(v, 24, 68, 50) }[id]; return k ? { ...b, v: k(x.v) } : null; }
+    case 'ajustes': { const k = { examen: FE, titulo: FE, concurso: (v) => en(v, 0, 2, 1), pide: (v) => [0, 1, 2].map((i) => v?.[i] == null ? null : N(v[i])), copia: N, meta: (v) => (Array.isArray(v) ? v : []).filter((q) => FE(q?.desde)).map((q) => ({ desde: q.desde, min: en(q.min, 5, 600, 30) })), semana: (v) => [0, 1, 2, 3, 4, 5, 6].map((i) => T(v?.[i], 200)), ancho: (v) => en(v, 24, 68, 50) }[id]; return k ? { ...b, v: k(x.v) } : null; }
     case 'compartidos': return { ...b, titulo: T(x.titulo, 300), con: (Array.isArray(x.con) ? x.con : []).map((c) => T(c, 200)), que: T(x.que, 600), file: dr(x.file), fecha: N(x.fecha) };
     case 'texto': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), r: N(x.r, 1.414), ocr: x.ocr ? 1 : undefined, pal: (Array.isArray(x.pal) ? x.pal : []).map((w) => ({ t: T(w?.t, 400), x: N(w?.x), y: N(w?.y), w: N(w?.w), h: N(w?.h), ...(w?.g ? { g: 1 } : {}) })) };
+    case 'lecturas': return FE(x.fecha) ? { ...b, fecha: x.fecha, min: en(x.min, 0, 1440, 0), tema: T(x.tema, 1000), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), pags: en(x.pags, 0, 1e5, 0), auto: x.auto ? 1 : 0 } : null;
+    case 'tareas': return { ...b, titulo: T(x.titulo, 300), vence: FE(x.vence), nota: T(x.nota, 5000), hecha: FE(x.hecha) };
+    case 'materias': return { ...b, carr: T(x.carr, 200), clave: ['uca', 'unre', 'unrm'].includes(x.clave) ? x.clave : '', anio: en(x.anio, 0, 9, 1), nombre: T(x.nombre, 300), horas: en(x.horas, 0, 2000, 0), est: ['', 'cursando', 'rendir', 'aprobada'].includes(x.est) ? x.est : '', nota: T(x.nota, 20), desde: FE(x.desde), hasta: FE(x.hasta), examen: FE(x.examen), hora: /^\d\d:\d\d$/.test(x.hora) ? x.hora : '', recu: FE(x.recu), obs: T(x.obs, 3000), orden: N(x.orden) };
     case 'borrados': return b;
   } return null;
 }

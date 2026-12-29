@@ -1,0 +1,19 @@
+// Argos Estudio: registro de ingresos. Se pega en Extensiones > Apps Script de una planilla de Google.
+function doPost(e) {
+  var candado = LockService.getScriptLock(); candado.waitLock(20000);
+  try {
+    var d = JSON.parse(e.postData.contents), correo = String(d.correo || '').toLowerCase().slice(0, 120), nombre = String(d.nombre || '').slice(0, 120);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) return ContentService.createTextOutput('no');
+    var limpio = function (x) { return /^[=+\-@]/.test(x) ? "'" + x : x; };
+    var libro = SpreadsheetApp.getActiveSpreadsheet(), ahora = new Date();
+    var hoja = function (n, cab) { var h = libro.getSheetByName(n); if (!h) { h = libro.insertSheet(n); h.appendRow(cab); h.setFrozenRows(1); h.getRange('1:1').setFontWeight('bold'); } return h; };
+    var p = hoja('Personas', ['Correo', 'Nombre', 'Primer ingreso', 'Último ingreso', 'Días que entró']), i = hoja('Ingresos', ['Fecha y hora', 'Correo', 'Nombre']);
+    if (i.getLastRow() > 20000) i.deleteRows(2, 5000);
+    i.appendRow([ahora, limpio(correo), limpio(nombre)]);
+    var n = p.getLastRow(), v = n > 1 ? p.getRange(2, 1, n - 1, 5).getValues() : [], k = -1;
+    for (var j = 0; j < v.length; j++) if (String(v[j][0]) === correo) { k = j; break; }
+    if (k < 0) { if (v.length < 1000) p.appendRow([limpio(correo), limpio(nombre), ahora, ahora, 1]); }
+    else { var z = Session.getScriptTimeZone(), dia = function (x) { return Utilities.formatDate(new Date(x), z, 'yyyyMMdd'); }; p.getRange(k + 2, 4, 1, 2).setValues([[ahora, Number(v[k][4] || 0) + (dia(v[k][3]) === dia(ahora) ? 0 : 1)]]); }
+    return ContentService.createTextOutput('ok');
+  } catch (x) { return ContentService.createTextOutput('error'); } finally { candado.releaseLock(); }
+}

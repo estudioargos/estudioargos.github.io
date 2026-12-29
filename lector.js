@@ -1,6 +1,6 @@
 // Lectura de documentos: cada página termina siendo un dibujo más la lista de sus palabras con su lugar (0 a 1).
 import * as pdfjs from './lib/pdf.min.mjs';
-import { leer, guardar, textosDe, norma, nuevoId } from './datos.js';
+import { leer, guardar, textosDe, norma, nuevoId, detectar } from './datos.js';
 const base = new URL('./lib/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
 export const ACEPTA = '.pdf,.docx,.odt,.txt,.jpg,.jpeg,.png,.webp,.bmp';
@@ -44,7 +44,7 @@ function componer(ps) {
 export async function agregar(file, avance, extra = {}) {
   const e = ext(file.name); if (!ACEPTA.split(',').includes('.' + e)) throw new Error(`«${file.name}»: ese tipo de archivo no se puede abrir.`);
   const id = nuevoId(), ahora = Date.now(), nombre = file.name.replace(/\.[^.]+$/, '');
-  const d = { id, nombre, ext: e, mime: file.type, tam: file.size, creado: ahora, mod: ahora, ultima: 1, temas: [], ...extra }, txt = [];
+  const d = { id, nombre, ext: e, mime: file.type, tam: file.size, creado: ahora, mod: ahora, ultima: 1, temas: [], tipo: detectar(nombre), ...extra }, txt = [];
   const p = { id: '', doc: id };
   if (e === 'pdf') {
     let pdf; try { pdf = await pdfjs.getDocument(opc(new Uint8Array(await file.arrayBuffer()))).promise; } catch (x) { throw new Error(x?.name === 'PasswordException' ? `«${file.name}» tiene contraseña.` : `«${file.name}» está dañado o no es un PDF.`); }
