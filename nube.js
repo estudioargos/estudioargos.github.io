@@ -61,7 +61,7 @@ export async function elegir({ carpeta, ids, varios, titulo, dentro, tipos }) {
 /** Acceso a un archivo por su ID: si el programa todavía no lo tiene, la persona lo confirma en la ventana de Drive. */
 export async function acceso(id, titulo) { await token(); try { return await ficha(id); } catch (e) { if (![403, 404].includes(e.codigo)) throw e; } const [x] = await elegir({ ids: id, titulo }); return x ? ficha(x) : null; }
 export const esCarpeta = (t) => (t.match(/\/folders\/([\w-]{15,})/) || [])[1];
-export const idDe = (t) => (t.match(/recibir\/([\w-]{15,})/) || t.match(/\/(?:d|folders)\/([\w-]{15,})/) || t.match(/[?&]id=([\w-]{15,})/) || t.trim().match(/^([\w-]{20,})$/) || [])[1];
+export const idDe = (t) => (t.match(/(?:recibir|grupo)\/([\w-]{15,})/) || t.match(/\/(?:d|folders)\/([\w-]{15,})/) || t.match(/[?&]id=([\w-]{15,})/) || t.trim().match(/^([\w-]{20,})$/) || [])[1];
 
 /* ---------- conectar ---------- */
 const guardaLoc = () => D.escribir('local', { id: 'drive', ...N.loc });
@@ -155,10 +155,20 @@ export async function asegurar(d, soloTexto) {
 export async function traerTextos(ds) { for (const d of ds) if (!(await D.textosDe(d.id)).length) await asegurar(d, true).catch(() => {}); }
 
 /* ---------- compartir ---------- */
-export async function compartir(blob, titulo, correos, mensaje) {
+export async function compartir(blob, titulo, correos, mensaje, callado) {
   await token(); const f = await subir(blob, { name: `${titulo}.argos.zip`, parents: [N.loc.sub], appProperties: { argos: 'paquete' } }), mal = [], link = `${location.origin}${location.pathname}#recibir/${f.id}`;
-  for (const c of correos) try { await js(`files/${f.id}/permissions?sendNotificationEmail=true&emailMessage=${encodeURIComponent(`${mensaje}\n\nPara agregarlo a Argos Estudio, abra: ${link}`)}`, { method: 'POST', ...cuerpo({ role: 'reader', type: 'user', emailAddress: c }) }); } catch (e) { mal.push(c); if (e instanceof SinSesion) break; }
+  for (const c of correos) try { await js(`files/${f.id}/permissions?sendNotificationEmail=${callado ? 'false' : `true&emailMessage=${encodeURIComponent(`${mensaje}\n\nPara agregarlo a Argos Estudio, abra: ${link}`)}`}`, { method: 'POST', ...cuerpo({ role: 'reader', type: 'user', emailAddress: c }) }); } catch (e) { mal.push(c); if (e instanceof SinSesion) break; }
   if (mal.length === correos.length) { await aPapelera(f.id).catch(() => {}); throw new Error('Google no permitió compartir con ' + mal.join(', ') + '. Revise el correo.'); }
   return { id: f.id, link, mal };
 }
 if (hay) { setInterval(() => { if (N.cuenta && vale() && !document.hidden) sincronizar().catch(() => {}); }, 60000); addEventListener('online', () => pronto(500)); document.addEventListener('visibilitychange', () => { if (N.cuenta && vale()) pronto(document.hidden ? 0 : 500); }); addEventListener('beforeunload', (e) => { if (N.cuenta && N.estado === 'guardando') e.preventDefault(); }); }
+
+/* ---------- grupos de estudio: un archivo en el Drive de quien lo crea, con permiso para los demás ---------- */
+export const conectado = () => hay && !!N.cuenta && !!vale();
+export const enlaceGrupo = (f) => `${location.origin}${location.pathname}#grupo/${f}`;
+export async function grupoNuevo(n, estado) { await token(); return (await subir(json(estado), { name: `Grupo - ${n}.json`, parents: [N.loc.sub], writersCanShare: false, appProperties: { argos: 'grupo' } })).id; }
+export async function invitar(f, correos, texto, rol = 'writer', avisa = true) { await token(); const mal = []; for (const c of correos) try { await js(`files/${f}/permissions?sendNotificationEmail=${avisa}${avisa ? `&emailMessage=${encodeURIComponent(texto)}` : ''}`, { method: 'POST', ...cuerpo({ role: rol, type: 'user', emailAddress: c }) }); } catch (e) { mal.push(c); if (e instanceof SinSesion || e.red) throw e; } return mal; }
+export async function quitarPermiso(f, correo) { await token(); const p = (await js(`files/${f}/permissions?fields=permissions(id,emailAddress)`)).permissions.find((x) => x.emailAddress?.toLowerCase() === correo); if (p) await pedir(`files/${f}/permissions/${p.id}`, { method: 'DELETE' }); }
+export const grupoVersion = (f) => ficha(f, 'version,trashed');
+export const grupoBajar = async (f) => JSON.parse(await (await bajar(f)).text());
+export const grupoSubir = (f, x) => subir(json(x), {}, f);
