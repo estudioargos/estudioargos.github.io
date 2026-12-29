@@ -1,7 +1,7 @@
 // Actualiza las normas en línea, revisa las reformas publicadas y trae las instrucciones y resoluciones de fondo del MPA.
 // Lo ejecuta GitHub una vez por día después de concursos.py. Uso: node robot/normas.mjs <carpeta>. No usa datos de los usuarios.
 import { mkdir, readFile, writeFile, appendFile, mkdtemp, rm, readdir } from 'node:fs/promises';
-import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import { join } from 'node:path'; import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import { join } from 'node:path'; import { tmpdir } from 'node:os'; import { fileURLToPath } from 'node:url'; import net from 'node:net';
 import { renglones, partir, unir, modifica, cambios, tarjetasMPA, deFondo } from './partir.mjs'; import { leerRes } from '../resol.mjs';
 const corre = promisify(execFile), SAL = process.argv[2] || 'sal', T0 = Date.now(), TOPE = +(process.env.MINUTOS || 30) * 6e4, queda = () => T0 + TOPE - Date.now(), espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOY = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10), mas = (d, n) => new Date(Date.parse(d + 'T12:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -15,8 +15,14 @@ export const NORMAS = [
   { id: 'cppj', nombre: 'Código Procesal Penal Juvenil', ley: 14228, jur: 'p', min: 50, url: prov(14228), alias: 'c[oó]digo procesal penal juvenil' },
   { id: 'jur', nombre: 'Juicio por Jurados', ley: 14253, jur: 'p', min: 40, url: prov(14253) },
 ];
+// desde GitHub los servidores de acá tardan en contestar: con el plazo de fábrica (un cuarto de segundo) la conexión se cortaba
+net.setDefaultAutoSelectFamilyAttemptTimeout?.(10000);
+const UA = 'ArgosEstudio/2.0 (+https://estudioargos.github.io)', causa = (e) => e.name === 'TimeoutError' ? 'no respondió' : e.cause?.code || e.cause?.message || e.message;
+/** Segundo camino, con otro programa de descarga. */
+const porCurl = async (u) => { const { stdout } = await corre('curl', ['-sSfL', '--proto', '=https', '--connect-timeout', '40', '--max-time', '120', '--retry', '1', '-A', UA, u], { maxBuffer: 1e8, encoding: 'buffer', timeout: 280000 }); if (!stdout.length) throw new Error('respuesta vacía'); return stdout; };
+const letras = (b, tipo) => new TextDecoder(/8859|1252/.test(tipo) || /charset=["']?(iso-8859|windows-1252)/i.test(b.subarray(0, 3000).toString('latin1')) ? 'windows-1252' : 'utf-8').decode(b);
 async function pide(u, bin) {
-  for (let n = 0; ; n++) try { const r = await fetch(u, { headers: { 'User-Agent': 'ArgosEstudio/2.0 (+https://estudioargos.github.io)' }, signal: AbortSignal.timeout(60000) }); if (!r.ok) throw Object.assign(new Error(`${r.status} en ${new URL(u).host}`), { codigo: r.status }); const b = Buffer.from(await r.arrayBuffer()); if (bin) return b; const la = /8859|1252/.test(r.headers.get('content-type') || '') || /charset=["']?(iso-8859|windows-1252)/i.test(b.subarray(0, 3000).toString('latin1')); return new TextDecoder(la ? 'windows-1252' : 'utf-8').decode(b); } catch (e) { if (n > 1 || [404, 410].includes(e.codigo)) throw new Error(e.name === 'TimeoutError' ? `${new URL(u).host} no respondió` : e.message); await espera(3000 * (n + 1)); }
+  for (let n = 0; ; n++) try { const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(60000) }); if (!r.ok) throw Object.assign(new Error(`${r.status} en ${new URL(u).host}`), { codigo: r.status }); const b = Buffer.from(await r.arrayBuffer()); return bin ? b : letras(b, r.headers.get('content-type') || ''); } catch (e) { if ([404, 410].includes(e.codigo)) throw e; if (n > 0) { const h = new URL(u).host; if (e.codigo) throw e; try { const b = await porCurl(u); return bin ? b : letras(b, ''); } catch (x) { throw new Error(`${h}: ${causa(e)}; ${String(x.stderr || x.message).trim().split('\n').pop().slice(0, 140)}`); } } await espera(3000 * (n + 1)); }
 }
 const lee = async (f, d) => { try { return JSON.parse(await readFile(join(SAL, f), 'utf8')); } catch { return d; } }, pone = (f, x) => writeFile(join(SAL, f), JSON.stringify(x));
 async function textoPdf(b, tope = 14) {
@@ -25,14 +31,17 @@ async function textoPdf(b, tope = 14) {
   } finally { await rm(d, { recursive: true, force: true }); }
 }
 const avisos = [], errores = [];
+/** Un PDF oficial dejado a mano en la carpeta robot (por ejemplo «Texto-Actualizado-Ley-N-12734.pdf»), por si el sitio no responde. */
+async function aMano(n) { const d = fileURLToPath(new URL('.', import.meta.url)), f = (await readdir(d)).filter((x) => /\.pdf$/i.test(x) && x.includes(String(n.ley))).sort().pop(); return f ? (await textoPdf(await readFile(join(d, f)))).ls : null; }
 async function norma(n, v) {
   let ls, fuente = n.url, pdf = false, version = '';
-  if (n.pj) try { const l = JSON.parse(await pide(`${JUS}/wp-json/wp/v2/media?search=${n.ley}&per_page=20&orderby=date&_fields=date,source_url`)).filter((x) => new RegExp(`Texto.{0,6}Actualizado.*${n.ley}.*\\.pdf$`, 'i').test(decodeURI(x.source_url))).sort((a, b) => a.date < b.date ? 1 : -1)[0]; if (!l) throw new Error('no está el texto actualizado'); if (v?.fuente === l.source_url && v?.version === l.date.slice(0, 10)) return { ...v, igual: true }; ls = (await textoPdf(await pide(encodeURI(decodeURI(l.source_url)), true))).ls; pdf = true; fuente = l.source_url; version = l.date.slice(0, 10); } catch (e) { errores.push(`${n.nombre}: Poder Judicial, ${e.message}`); if (v?.pdf) return { ...v, igual: true }; }
+  if (n.pj) try { const l = JSON.parse(await pide(`${JUS}/wp-json/wp/v2/media?search=${n.ley}&per_page=20&orderby=date&_fields=date,source_url`)).filter((x) => new RegExp(`Texto.{0,6}Actualizado.*${n.ley}.*\\.pdf$`, 'i').test(decodeURI(x.source_url))).sort((a, b) => a.date < b.date ? 1 : -1)[0]; if (!l) throw new Error('no está el texto actualizado'); if (v?.fuente === l.source_url && v?.version === l.date.slice(0, 10)) return { ...v, igual: true }; ls = (await textoPdf(await pide(encodeURI(decodeURI(l.source_url)), true))).ls; pdf = true; fuente = l.source_url; version = l.date.slice(0, 10); } catch (e) { errores.push(`${n.nombre}: Poder Judicial, ${e.message}`); ls = await aMano(n).catch(() => null); if (ls) { pdf = true; fuente = JUS; const h = partir(ls, { pdf }).hasta; if (v?.pdf && (v.hasta || 0) >= h) return { ...v, igual: true }; } else if (v?.pdf) return { ...v, igual: true }; }
   ls ||= renglones(await pide(n.url)); const r = partir(ls, { pdf });
-  if (r.arts.length < n.min || (v && r.arts.length < v.arts.length * .97)) throw new Error(`se leyeron ${r.arts.length} artículos: se conserva la versión anterior`);
+  if (r.arts.length < n.min || (v && !!v.pdf === pdf && r.arts.length < v.arts.length * .97)) throw new Error(`se leyeron ${r.arts.length} artículos: se conserva la versión anterior`);
   if (r.sueltas.length) errores.push(`${n.nombre}: ${r.sueltas.length} renglones sin ubicar, por ejemplo «${r.sueltas[0]}»`);
   if (!r.hasta && n.jur === 'n') r.hasta = Math.max(0, ...r.arts.flatMap((a) => [...a.no, ...a.x]).flatMap((x) => [...x.matchAll(/Ley N°?\s*(2\d\.\d{3})/g)].map((m) => +m[1].replace('.', ''))));
-  const c = cambios(v?.arts, r.arts, HOY); if (c.length) avisos.push(`${n.nombre}: ${c.length === 1 ? "cambió 1 artículo" : `cambiaron ${c.length} artículos`} en el texto oficial${r.hasta ? `, actualizado hasta la ley ${r.hasta}` : ''}.`);
+  // si cambió la fuente, las diferencias son entre dos ediciones, no reformas
+  const c = cambios(v && !!v.pdf === pdf ? v.arts : null, r.arts, HOY); if (c.length) avisos.push(`${n.nombre}: ${c.length === 1 ? "cambió 1 artículo" : `cambiaron ${c.length} artículos`} en el texto oficial${r.hasta ? `, actualizado hasta la ley ${r.hasta}` : ''}.`);
   return { id: n.id, nombre: n.nombre, ley: n.ley, hasta: r.hasta, fuente, version, pdf: pdf ? 1 : 0, arts: r.arts, cambio: c.length ? HOY : v?.cambio || '' };
 }
 const dentro = (n, ley) => (n?.hasta || 0) >= ley || !!n?.arts.some((a) => [...a.no, ...a.x].some((x) => x.replace(/\./g, '').includes(String(ley))));
@@ -42,12 +51,15 @@ async function nacional(ix, N) {
     const url = u?.startsWith('http') ? u : ARG + u; let q = null; try { q = modifica(renglones(await pide(`${url}/texto`)), n.ley, n.alias); } catch (e) { errores.push(`Ley ${ley}: ${e.message}`); } const r = { norma: n.id, ley, tipo: m[1].toLowerCase(), fecha, url, arts: q?.arts || [], mod: q ? (q.mod ? 1 : 0) : 1 }; ix.reformas.push(r); avisos.push(`${m[1]} ${ley} (${fecha}): ${r.mod ? 'modifica' : 'menciona'} el ${n.nombre}. ${url}`); }
   if (!vio) throw new Error('no se pudo interpretar la lista de reformas del Código Penal'); ix.nac = HOY;
 }
+let sitioBO = 0; const BOS = [BO, BO.replace('.gob.', '.gov.')];
+/** El sitio de la Provincia responde por dos direcciones: si una falla, sigue con la otra. */
+async function boletin(r) { try { return await pide(BOS[sitioBO] + r); } catch (e) { sitioBO = 1 - sitioBO; try { return await pide(BOS[sitioBO] + r); } catch (x) { throw new Error(`${e.message} | ${x.message}`); } } }
 async function provincial(ix) {
   let d = ix.prov ? mas(ix.prov, 1) : ix.desde, n = 0; const ult = mas(HOY, 0);
   // un día sin edición también se revisa; el de hoy se vuelve a mirar mañana por si se publica más tarde
   for (; d <= ult && n < 60 && queda() > 12 * 6e4; d = mas(d, 1), n++) { if ([0, 6].includes(new Date(d + 'T12:00Z').getUTCDay())) { if (d < HOY) ix.prov = d; continue; }
-    const h = await pide(`${BO}resumendia.php?pdia=fecha&dia=${d}`); if (!/bolet[ií]n/i.test(h)) throw new Error(`el Boletín del ${d} no se pudo leer`);
-    for (const s of new Set([...h.matchAll(/ver\.php\?seccion=([^"'&\s>]*ley(\d{4,6})[^"'&\s>]*\.html)/gi)].map((m) => `${m[2]}|${m[1]}`))) { const [num, sec] = s.split('|'), url = `${BO}ver.php?seccion=${sec}`, ls = renglones(await pide(url)); for (const o of NORMAS.filter((x) => x.jur === 'p' && x.ley !== +num)) { const q = modifica(ls, o.ley, o.alias); if (!q || ix.reformas.some((r) => r.norma === o.id && r.ley === +num)) continue; ix.reformas.push({ norma: o.id, ley: +num, tipo: 'ley', fecha: d, url, arts: q.arts, mod: q.mod ? 1 : 0 }); if (q.mod) avisos.push(`Ley ${num} (Boletín del ${d}): modifica ${o.nombre}. ${url}`); } await espera(400); }
+    const h = await boletin(`resumendia.php?pdia=fecha&dia=${d}`); if (!/bolet[ií]n/i.test(h)) throw new Error(`el Boletín del ${d} no se pudo leer`);
+    for (const s of new Set([...h.matchAll(/ver\.php\?seccion=([^"'&\s>]*ley(\d{4,6})[^"'&\s>]*\.html)/gi)].map((m) => `${m[2]}|${m[1]}`))) { const [num, sec] = s.split('|'), url = `${BO}ver.php?seccion=${sec}`, ls = renglones(await boletin(`ver.php?seccion=${sec}`)); for (const o of NORMAS.filter((x) => x.jur === 'p' && x.ley !== +num)) { const q = modifica(ls, o.ley, o.alias); if (!q || ix.reformas.some((r) => r.norma === o.id && r.ley === +num)) continue; ix.reformas.push({ norma: o.id, ley: +num, tipo: 'ley', fecha: d, url, arts: q.arts, mod: q.mod ? 1 : 0 }); if (q.mod) avisos.push(`Ley ${num} (Boletín del ${d}): modifica ${o.nombre}. ${url}`); } await espera(400); }
     if (d < HOY) ix.prov = d; await espera(500); }
 }
 async function mpa(m) {
@@ -66,8 +78,8 @@ async function main() {
   for (const n of NORMAS) { const v = await lee(`normas/${n.id}.json`, null); try { const r = await norma(n, v); N[n.id] = r; if (!r.igual) await pone(`normas/${n.id}.json`, r); delete r.igual; r.rev = HOY; } catch (e) { errores.push(`${n.nombre}: ${e.message}`); if (v) N[n.id] = { ...v, rev: ix.normas.find((x) => x.id === n.id)?.rev }; } }
   try { await nacional(ix, N); } catch (e) { errores.push(`Reformas nacionales: ${e.message}`); } try { await provincial(ix); } catch (e) { errores.push(`Boletín Oficial de Santa Fe: ${e.message}`); }
   for (const r of ix.reformas) r.inc = dentro(N[r.norma], r.ley) ? 1 : 0; ix.reformas.sort((a, b) => a.fecha < b.fecha ? 1 : -1);
-  ix.normas = NORMAS.filter((n) => N[n.id]).map((n) => ({ id: n.id, nombre: n.nombre, ley: n.ley, jur: n.jur, hasta: N[n.id].hasta || 0, fuente: N[n.id].fuente, version: N[n.id].version || '', arts: N[n.id].arts.length, cambio: N[n.id].cambio || '', rev: N[n.id].rev || '' }));
-  const m = { l: [], ...(await lee('mpa.json', {})) }; try { await mpa(m); m.rev = HOY; } catch (e) { errores.push(`Normativa del MPA: ${e.message}`); } await pone('mpa.json', m);
+  ix.normas = NORMAS.filter((n) => N[n.id]).map((n) => ({ id: n.id, nombre: n.nombre, ley: n.ley, jur: n.jur, hasta: N[n.id].hasta || 0, fuente: N[n.id].fuente, version: N[n.id].version || '', pdf: N[n.id].pdf ? 1 : 0, arts: N[n.id].arts.length, cambio: N[n.id].cambio || '', rev: N[n.id].rev || '' }));
+  const m = { l: [], ...(await lee('mpa.json', {})) }; for (const x of m.l.filter((y) => !deFondo(y))) await rm(join(SAL, `mpa/${x.k}.json`), { force: true }); m.l = m.l.filter(deFondo); try { await mpa(m); m.rev = HOY; } catch (e) { errores.push(`Normativa del MPA: ${e.message}`); } await pone('mpa.json', m);
   await pone('normas.json', { ...ix, revisado: new Date().toISOString(), errores }); if (avisos.length) await appendFile('avisos.txt', `\n${avisos.slice(0, 40).map((a) => '- ' + a).join('\n')}\n`);
   console.log(ix.normas.map((n) => `${n.id}:${n.arts}`).join(' '), '| reformas', ix.reformas.length, '| MPA', m.l.length, 'con texto', m.l.filter((x) => x.tx).length, '| errores', errores);
 }
