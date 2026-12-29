@@ -1,0 +1,6 @@
+Argos Estudio usa estos componentes de terceros:
+- PDF.js 4.10.38 (Mozilla), Apache 2.0. Tipografias de respaldo: Foxit y Liberation (ver lib/standard_fonts).
+- Tesseract.js 5.1.1 y Tesseract OCR, Apache 2.0. Idioma castellano: tessdata_fast, Apache 2.0.
+- fflate 0.8.2, MIT, (c) Arjun Barrett.
+- Tipografias Ubuntu (Ubuntu Font Licence 1.0) y Source Serif 4 (SIL OFL 1.1).
+Texto de Apache 2.0: https://www.apache.org/licenses/LICENSE-2.0
