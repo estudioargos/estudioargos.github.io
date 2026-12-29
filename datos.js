@@ -11,29 +11,38 @@ export function abrir() {
       const s = r.result.createObjectStore(a, { keyPath: 'id' });
       if (a === 'texto') s.createIndex('doc', 'doc');
     });
-    r.onsuccess = () => { bd = r.result; bd.onversionchange = () => bd.close(); ok(); };
-    r.onerror = () => mal(r.error);
+    r.onsuccess = () => { bd = r.result; bd.onversionchange = () => bd.close(); bd.onclose = () => { bd = null; }; ok(); };
+    r.onerror = (e) => { e.preventDefault(); mal(r.error); };
   });
 }
 const pedir = (r) => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error); });
-export const leer = (a, id) => pedir(bd.transaction(a).objectStore(a).get(id));
-export const todos = (a) => pedir(bd.transaction(a).objectStore(a).getAll());
-export const textosDe = (doc) => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(doc));
-export async function guardar(a, ...xs) { await escribir(a, ...xs); if (SINC.includes(a) || a === 'texto') gancho.cambio?.(a, xs); }
-export function escribir(a, ...xs) {
-  return new Promise((ok, mal) => {
-    const t = bd.transaction(a, 'readwrite'); xs.forEach((x) => t.objectStore(a).put(x));
-    t.oncomplete = () => ok(); t.onerror = t.onabort = () => mal(t.error);
-  });
+// Firefox a veces falla al leer o escribir (UnknownError) o cierra la base sola: se vuelve a abrir y se intenta otra vez
+export const roto = (e) => ['UnknownError', 'InvalidStateError', 'TransactionInactiveError', 'NotReadableError', 'NotFoundError'].includes(e?.name) || (e instanceof TypeError && !bd);
+async function firme(f) { for (let n = 0; ; n++) try { if (!bd) await abrir(); return await f(); } catch (e) { if (n > 1 || !roto(e)) throw e; await new Promise((ok) => setTimeout(ok, 150 * (n + 1))); try { bd?.close(); } catch { /* ya cerrada */ } bd = null; } }
+export const leer = (a, id) => firme(() => pedir(bd.transaction(a).objectStore(a).get(id)));
+export const todos = (a) => firme(() => pedir(bd.transaction(a).objectStore(a).getAll()));
+export const textosDe = (doc) => firme(() => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(doc)));
+/** Contenido de un libro, o null si el navegador ya no lo puede leer. */
+export async function bytesDe(id) { try { const a = await leer('archivos', id); return a ? new Uint8Array(await a.blob.arrayBuffer()) : null; } catch (e) { if (!roto(e)) throw e; return null; } }
+/** Lee registro por registro lo que todavía se pueda; mal = claves que no se pudieron leer. */
+export async function rescatar(a) { const mal = [], bien = []; for (const k of await firme(() => pedir(bd.transaction(a).objectStore(a).getAllKeys()))) try { const x = await pedir(bd.transaction(a).objectStore(a).get(k)); if (x?.blob) x.blob = new Blob([await x.blob.arrayBuffer()], { type: x.blob.type }); bien.push(x); } catch { mal.push(k); if (!bd) await abrir(); } return { bien, mal }; }
+/** Borra la base dañada y la vuelve a crear con lo rescatado. */
+export async function rehacer(r) {
+  bd?.close(); bd = null; await new Promise((ok, mal) => { const q = indexedDB.deleteDatabase('argos-estudio'); q.onsuccess = ok; q.onerror = (e) => { e.preventDefault(); mal(q.error); }; q.onblocked = () => mal(new Error('Cierre las otras pestañas de Argos Estudio y vuelva a intentar.')); });
+  await abrir(); for (const [a, l] of Object.entries(r || {})) for (let i = 0; i < l.length; i += a === 'archivos' ? 1 : 40) await escribir(a, ...l.slice(i, i + (a === 'archivos' ? 1 : 40)));
 }
+export const ALMACENES = [...ALM, 'borrados', 'local'];
+export async function guardar(a, ...xs) { await escribir(a, ...xs); if (SINC.includes(a) || a === 'texto') gancho.cambio?.(a, xs); }
+export const escribir = (a, ...xs) => firme(() => new Promise((ok, mal) => {
+  const t = bd.transaction(a, 'readwrite'); let er; xs.forEach((x) => { const q = t.objectStore(a).put(x); q.onerror = () => { er = q.error; }; });
+  t.oncomplete = () => ok(); t.onabort = () => mal(er || t.error || new DOMException('No se pudo guardar', 'UnknownError'));
+}));
 export async function borrar(a, ...ids) { if (SINC.includes(a) && ids.length) await escribir('borrados', ...ids.map((x) => ({ id: `${a}|${x}`, mod: Date.now() }))); await sacar(a, ...ids); if (SINC.includes(a)) gancho.cambio?.(a, []); }
 export const vaciar = () => new Promise((ok, mal) => { const n = [...ALM, 'borrados', 'local'], t = bd.transaction(n, 'readwrite'); n.forEach((a) => t.objectStore(a).clear()); t.oncomplete = () => ok(); t.onerror = () => mal(t.error); });
-export function sacar(a, ...ids) {
-  return new Promise((ok, mal) => {
-    const t = bd.transaction(a, 'readwrite'); ids.forEach((x) => t.objectStore(a).delete(x));
-    t.oncomplete = () => ok(); t.onerror = t.onabort = () => mal(t.error);
-  });
-}
+export const sacar = (a, ...ids) => firme(() => new Promise((ok, mal) => {
+  const t = bd.transaction(a, 'readwrite'); ids.forEach((x) => t.objectStore(a).delete(x));
+  t.oncomplete = () => ok(); t.onabort = () => mal(t.error || new DOMException('No se pudo borrar', 'UnknownError'));
+}));
 export const nuevoId = () => crypto.randomUUID();
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Sin tildes y en minúsculas, conservando el largo, para poder ubicar lo encontrado (misma idea que en Argos)
@@ -76,30 +85,42 @@ export function bajar(datos, nombre, tipo) {
   const u = URL.createObjectURL(new Blob([datos], { type: tipo })), a = document.createElement('a');
   a.href = u; a.download = nombre.replace(/[\\/:*?"<>|#%]/g, ' ').replace(/\s+/g, ' ').trim(); a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
-// Word: se arma el .docx a mano (títulos, negrita, cursiva, listas)
-export function aWord(titulo, html) {
-  const X = (s) => esc(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
-  const run = (t, f) => t ? `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${f.i ? '<w:i/>' : ''}${f.u ? '<w:u w:val="single"/>' : ''}${f.c ? '<w:color w:val="193F7E"/><w:sz w:val="19"/>' : ''}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>` : '';
-  const dentro = (n, f) => [...n.childNodes].map((c) => c.nodeType === 3 ? run(c.data.replace(/\s+/g, ' '), f) : c.nodeType !== 1 || /^(UL|OL)$/.test(c.tagName) ? '' : c.tagName === 'BR' ? '<w:r><w:br/></w:r>'
-    : c.classList.contains('ci') ? run(`(${c.textContent})`, { ...f, c: 1 }) : dentro(c, { b: f.b || c.tagName === 'B', i: f.i || c.tagName === 'I', u: f.u || c.tagName === 'U' })).join('');
-  const par = (r, est = '', ind = '') => `<w:p><w:pPr>${est ? `<w:pStyle w:val="${est}"/>` : ''}${ind}</w:pPr>${r}</w:p>`;
-  const BL = /^(P|H2|H3|UL|OL)$/; let cu = '', suelto = '';
-  const suelta = () => { if (suelto) cu += par(suelto); suelto = ''; };
-  const lista = (n, niv) => { let k = 0; for (const li of n.children) { if (li.tagName !== 'LI') continue; k++;
-    cu += par(run(n.tagName === 'OL' ? `${k}. ` : '•  ', {}) + dentro(li, {}), '', `<w:ind w:left="${niv * 400}" w:hanging="300"/>`); [...li.querySelectorAll(':scope>ul,:scope>ol')].forEach((s) => lista(s, niv + 1)); } };
+// Word: Calibri 11, interlineado 1,5, sin espacio antes ni después, justificado, con sangría. Las citas van como notas al pie.
+export function aWord(titulo, html, { sub = '' } = {}) {
+  const X = (s) => esc(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ''), notas = []; let nums = 0; const listas = [];
+  const run = (t, f) => t ? `<w:r><w:rPr>${f.b ? '<w:b/>' : ''}${f.i ? '<w:i/>' : ''}${f.u ? '<w:u w:val="single"/>' : ''}</w:rPr><w:t xml:space="preserve">${X(t)}</w:t></w:r>` : '';
+  const nota = (t) => { notas.push(t); return `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${notas.length + 1}"/></w:r>`; };
+  const dentro = (n, f) => { let o = ''; for (const c of n.childNodes) {
+    if (c.nodeType === 3) o += run(c.data.replace(/[\s\u00a0]+/g, ' '), f); else if (c.nodeType !== 1 || /^(UL|OL)$/.test(c.tagName)) continue; else if (c.tagName === 'BR') o += '<w:r><w:br/></w:r>';
+    else if (c.classList.contains('ci')) o = o.replace(/\s+(<\/w:t><\/w:r>)$/, '$1') + nota(c.textContent.replace(/\.?$/, '.'));
+    else o += dentro(c, { b: f.b || c.tagName === 'B', i: f.i || c.tagName === 'I', u: f.u || c.tagName === 'U' });
+  } return o; };
+  const vacio = (r) => !/<w:t[ >](?!<)/.test(r.replace(/<w:t xml:space="preserve">\s*<\/w:t>/g, '')) && !/footnoteReference /.test(r), par = (r, est = '', pp = '') => vacio(r) ? '' : `<w:p><w:pPr>${est ? `<w:pStyle w:val="${est}"/>` : ''}${pp}</w:pPr>${r}</w:p>`;
+  const BL = /^(P|H2|H3|UL|OL)$/; let cu = '', suelto = ''; const suelta = () => { cu += par(suelto, 'Texto'); suelto = ''; };
+  const lista = (n, niv, id) => { if (!id) { id = ++nums; listas.push(n.tagName === 'OL'); } for (const li of n.children) { if (li.tagName !== 'LI') continue; cu += par(dentro(li, {}), 'Lista', `<w:numPr><w:ilvl w:val="${Math.min(niv, 2)}"/><w:numId w:val="${id}"/></w:numPr>`); [...li.querySelectorAll(':scope>ul,:scope>ol')].forEach((x) => lista(x, niv + 1, x.tagName === n.tagName ? id : 0)); } };
   const d = new DOMParser().parseFromString(limpiar(html), 'text/html');
   const rec = (n) => { for (const c of n.childNodes) {
-    if (c.nodeType === 1 && BL.test(c.tagName)) { suelta(); if (/L$/.test(c.tagName)) lista(c, 1); else if (c.querySelector('p,h2,h3,ul,ol')) rec(c); else cu += par(dentro(c, {}), { H2: 'Heading1', H3: 'Heading2' }[c.tagName]); }
+    if (c.nodeType === 1 && BL.test(c.tagName)) { suelta(); if (/L$/.test(c.tagName)) lista(c, 0); else if (c.querySelector('p,h2,h3,ul,ol')) rec(c); else cu += par(dentro(c, {}), { H2: 'Heading1', H3: 'Heading2' }[c.tagName] || 'Texto'); }
     else { const w = document.createElement('div'); w.append(c.cloneNode(true)); suelto += dentro(w, {}); }
   } suelta(); }; rec(d.body);
-  const est = (id, n, sz, x = '') => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${n}"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="100"/>${x}</w:pPr><w:rPr><w:b/><w:color w:val="193F7E"/><w:sz w:val="${sz}"/></w:rPr></w:style>`;
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', P = 'http://schemas.openxmlformats.org/package/2006/', O = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', b = fflate.strToU8, V = 'application/vnd.openxmlformats-officedocument.wordprocessingml.';
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"', H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', P = 'http://schemas.openxmlformats.org/package/2006/', O = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', b = fflate.strToU8, V = 'application/vnd.openxmlformats-officedocument.wordprocessingml.', AZ = '193F7E';
+  const est = (id, n, pp, rp, base = 'Normal') => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${n}"/><w:basedOn w:val="${base}"/><w:qFormat/><w:pPr>${pp}</w:pPr><w:rPr>${rp}</w:rPr></w:style>`, campo = (c) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${c} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const pie = `${H}<w:ftr ${NS}><w:p><w:pPr><w:pStyle w:val="Footer"/><w:jc w:val="center"/></w:pPr>${campo('PAGE')}<w:r><w:t xml:space="preserve"> de </w:t></w:r>${campo('NUMPAGES')}</w:p></w:ftr>`;
+  const nivel = (k, ol) => `<w:lvl w:ilvl="${k}"><w:start w:val="1"/><w:numFmt w:val="${ol ? ['decimal', 'lowerLetter', 'lowerRoman'][k] : 'bullet'}"/><w:lvlText w:val="${ol ? `%${k + 1}${k ? ')' : '.'}` : ['•', '–', '•'][k]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${567 + 425 * (k + 0)}" w:hanging="340"/></w:pPr></w:lvl>`;
+  const rel = (id, t, f) => `<Relationship Id="${id}" Type="${O}/${t}" Target="${f}"/>`, ov = (f, t) => `<Override PartName="/word/${f}.xml" ContentType="${V}${t}+xml"/>`;
   return fflate.zipSync({
-    '[Content_Types].xml': b(`${H}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${V}document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${V}styles+xml"/></Types>`),
-    '_rels/.rels': b(`${H}<Relationships xmlns="${P}relationships"><Relationship Id="r1" Type="${O}/officeDocument" Target="word/document.xml"/></Relationships>`),
-    'word/_rels/document.xml.rels': b(`${H}<Relationships xmlns="${P}relationships"><Relationship Id="r1" Type="${O}/styles" Target="styles.xml"/></Relationships>`),
-    'word/styles.xml': b(`${H}<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="23"/><w:lang w:val="es-AR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${est('Title', 'Title', 38)}${est('Heading1', 'heading 1', 29, '<w:outlineLvl w:val="0"/>')}${est('Heading2', 'heading 2', 25, '<w:outlineLvl w:val="1"/>')}</w:styles>`),
-    'word/document.xml': b(`${H}<w:document ${W}><w:body>${par(run(titulo, {}), 'Title')}${cu}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1300" w:right="1300" w:bottom="1300" w:left="1300" w:header="700" w:footer="700" w:gutter="0"/></w:sectPr></w:body></w:document>`),
+    '[Content_Types].xml': b(`${H}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${ov('document', 'document.main')}${ov('styles', 'styles')}${ov('numbering', 'numbering')}${ov('footnotes', 'footnotes')}${ov('settings', 'settings')}${ov('header1', 'header')}${ov('header2', 'header')}${ov('footer1', 'footer')}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`),
+    '_rels/.rels': b(`${H}<Relationships xmlns="${P}relationships">${rel('r1', 'officeDocument', 'word/document.xml')}<Relationship Id="r2" Type="${P}relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`),
+    'docProps/core.xml': b(`${H}<cp:coreProperties xmlns:cp="${P}metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${X(titulo)}</dc:title></cp:coreProperties>`),
+    'word/_rels/document.xml.rels': b(`${H}<Relationships xmlns="${P}relationships">${rel('r1', 'styles', 'styles.xml')}${rel('r2', 'numbering', 'numbering.xml')}${rel('r3', 'footnotes', 'footnotes.xml')}${rel('r4', 'settings', 'settings.xml')}${rel('r5', 'header', 'header1.xml')}${rel('r7', 'header', 'header2.xml')}${rel('r6', 'footer', 'footer1.xml')}</Relationships>`),
+    'word/settings.xml': b(`${H}<w:settings ${NS}><w:autoHyphenation w:val="false"/><w:footnotePr><w:footnote w:id="0"/><w:footnote w:id="1"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`),
+    'word/styles.xml': b(`${H}<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="es-AR"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${est('Texto', 'Texto', '<w:widowControl/><w:ind w:firstLine="567"/><w:jc w:val="both"/>', '')}${est('Lista', 'Lista', '<w:widowControl/><w:jc w:val="both"/>', '')}${est('Title', 'Title', '<w:keepNext/><w:jc w:val="center"/>', `<w:b/><w:color w:val="${AZ}"/><w:sz w:val="32"/>`)}${est('Subtitle', 'Subtitle', `<w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="6" w:color="${AZ}"/></w:pBdr><w:jc w:val="center"/>`, '<w:color w:val="56627A"/>')}${est('Heading1', 'heading 1', '<w:keepNext/><w:outlineLvl w:val="0"/>', `<w:b/><w:color w:val="${AZ}"/><w:sz w:val="28"/>`)}${est('Heading2', 'heading 2', '<w:keepNext/><w:outlineLvl w:val="1"/>', `<w:b/><w:color w:val="${AZ}"/><w:sz w:val="24"/>`)}${est('Header', 'header', `<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="B9C5D8"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="9070"/></w:tabs><w:spacing w:line="240" w:lineRule="auto"/>`, '<w:color w:val="56627A"/><w:sz w:val="18"/>')}${est('Footer', 'footer', '<w:spacing w:line="240" w:lineRule="auto"/>', '<w:color w:val="56627A"/><w:sz w:val="18"/>')}${est('FootnoteText', 'footnote text', '<w:spacing w:line="240" w:lineRule="auto"/><w:jc w:val="both"/>', '<w:sz w:val="18"/>')}<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style></w:styles>`),
+    'word/numbering.xml': b(`${H}<w:numbering ${NS}>${[0, 1].map((o) => `<w:abstractNum w:abstractNumId="${o}"><w:multiLevelType w:val="hybridMultilevel"/>${[0, 1, 2].map((k) => nivel(k, o)).join('')}</w:abstractNum>`).join('')}${listas.map((o, k) => `<w:num w:numId="${k + 1}"><w:abstractNumId w:val="${o ? 1 : 0}"/>${o ? [0, 1, 2].map((q) => `<w:lvlOverride w:ilvl="${q}"><w:startOverride w:val="1"/></w:lvlOverride>`).join('') : ''}</w:num>`).join('')}</w:numbering>`),
+    'word/footnotes.xml': b(`${H}<w:footnotes ${NS}><w:footnote w:type="separator" w:id="0"><w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="1"><w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>${notas.map((t, k) => `<w:footnote w:id="${k + 2}"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> ${X(t)}</w:t></w:r></w:p></w:footnote>`).join('')}</w:footnotes>`),
+    'word/header2.xml': b(`${H}<w:hdr ${NS}><w:p/></w:hdr>`),
+    'word/header1.xml': b(`${H}<w:hdr ${NS}><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:t>${X(titulo.length > 60 ? titulo.slice(0, 58) + '…' : titulo)}</w:t></w:r>${sub && sub.length < 60 ? `<w:r><w:tab/></w:r><w:r><w:t>${X(sub.split(' · ')[0])}</w:t></w:r>` : ''}</w:p></w:hdr>`),
+    'word/footer1.xml': b(pie),
+    'word/document.xml': b(`${H}<w:document ${NS}><w:body>${par(run(titulo, {}), 'Title')}${par(run(sub || new Date().toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' }), {}), 'Subtitle')}${cu}<w:sectPr><w:headerReference w:type="default" r:id="r5"/><w:headerReference w:type="first" r:id="r7"/><w:footerReference w:type="default" r:id="r6"/><w:footerReference w:type="first" r:id="r6"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="709" w:footer="709" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>`),
   });
 }
 // Copia de seguridad: un .zip con los datos y los archivos originales
@@ -109,7 +130,7 @@ export async function copia(avance) {
   const z = new fflate.Zip((e, t, u) => { if (e) return mal(e); trozos.push(new Blob([t])); if (u) ok(); });
   const pone = (n, b, m) => { const f = m ? new fflate.ZipDeflate(n, { level: 6 }) : new fflate.ZipPassThrough(n); z.add(f); f.push(b, true); };
   pone('datos.json', fflate.strToU8(JSON.stringify({ programa: 'Argos Estudio', version: 1, fecha: new Date().toISOString(), datos: d })), true);
-  let i = 0; for (const x of d.docs) { avance?.(++i, d.docs.length); const a = await leer('archivos', x.id); if (a) pone('archivos/' + x.id, new Uint8Array(await a.blob.arrayBuffer())); }
+  let i = 0; for (const x of d.docs) { avance?.(++i, d.docs.length); const a = await bytesDe(x.id); if (a) pone('archivos/' + x.id, a); }
   z.end(); await fin; return new Blob(trozos, { type: 'application/zip' });
 }
 export async function restaurar(f) {
@@ -131,7 +152,7 @@ export async function restaurar(f) {
 }
 
 export const TIPOS = ['Norma', 'Fallo', 'Doctrina', 'Caso', 'Apunte'];
-/** Tipo de documento según el nombre (de Rumbo a fiscal). */
+/** Tipo de documento según el nombre. */
 export const detectar = (n) => { n = n.toLowerCase().replace(/_/g, ' '); return /fallo|sentencia|c\.? ?s\.? ?j\b|c[aá]mara|recurso| c\/ | s\/ /.test(n) ? 'Fallo' : /\bley(es)?\b|decreto|resoluci|constituci|c[oó]digo|reglamento/.test(n) ? 'Norma' : /examen|\bcasos?\b|oposici|consigna/.test(n) ? 'Caso' : /art[ií]culo|libro|revista|doctrina|cap[ií]tulo|manual|tratado|derecho/.test(n) ? 'Doctrina' : 'Apunte'; };
 
 /* Lo que viene de afuera (copias, Drive, otras personas) se rearma campo por campo: nada más entra. */
@@ -150,7 +171,7 @@ export function sanear(a, x) {
     case 'texto': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), r: N(x.r, 1.414), ocr: x.ocr ? 1 : undefined, pal: (Array.isArray(x.pal) ? x.pal : []).map((w) => ({ t: T(w?.t, 400), x: N(w?.x), y: N(w?.y), w: N(w?.w), h: N(w?.h), ...(w?.g ? { g: 1 } : {}) })) };
     case 'lecturas': return FE(x.fecha) ? { ...b, fecha: x.fecha, min: en(x.min, 0, 1440, 0), tema: T(x.tema, 1000), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), pags: en(x.pags, 0, 1e5, 0), auto: x.auto ? 1 : 0 } : null;
     case 'tareas': return { ...b, titulo: T(x.titulo, 300), vence: FE(x.vence), nota: T(x.nota, 5000), hecha: FE(x.hecha) };
-    case 'materias': return { ...b, carr: T(x.carr, 200), clave: /^[a-z]{0,6}$/.test(x.clave) ? x.clave : '', tipo: x.tipo === 'u' ? 'u' : 'p', modal: T(x.modal, 200), anio: en(x.anio, 0, 9, 1), nombre: T(x.nombre, 300), horas: en(x.horas, 0, 2000, 0), est: ['', 'cursando', 'rendir', 'aprobada'].includes(x.est) ? x.est : '', nota: T(x.nota, 20), desde: FE(x.desde), hasta: FE(x.hasta), examen: FE(x.examen), hora: /^\d\d:\d\d$/.test(x.hora) ? x.hora : '', recu: FE(x.recu), obs: T(x.obs, 3000), orden: N(x.orden) };
+    case 'materias': return { ...b, carr: T(x.carr, 200), clave: /^[a-z]{0,6}$/.test(x.clave) ? x.clave : '', tipo: x.tipo === 'u' ? 'u' : 'p', modal: T(x.modal, 200), anio: en(x.anio, 0, 9, 1), nombre: T(x.nombre, 300), horas: en(x.horas, 0, 2000, 0), est: ['', 'cursando', 'rendir', 'aprobada'].includes(x.est) ? x.est : '', nota: T(x.nota, 20), desde: FE(x.desde), hasta: FE(x.hasta), examen: FE(x.examen), hora: /^\d\d:\d\d$/.test(x.hora) ? x.hora : '', recu: FE(x.recu), fap: FE(x.fap), prox: N(x.prox), obs: T(x.obs, 3000), orden: N(x.orden) };
     case 'borrados': return b;
   } return null;
 }

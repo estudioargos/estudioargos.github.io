@@ -1,6 +1,6 @@
 // Lectura de documentos: cada página termina siendo un dibujo más la lista de sus palabras con su lugar (0 a 1).
 import * as pdfjs from './lib/pdf.min.mjs';
-import { leer, guardar, textosDe, norma, nuevoId, detectar } from './datos.js';
+import { bytesDe, guardar, textosDe, norma, nuevoId, detectar } from './datos.js';
 const base = new URL('./lib/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
 export const ACEPTA = '.pdf,.docx,.odt,.txt,.jpg,.jpeg,.png,.webp,.bmp';
@@ -60,7 +60,7 @@ export async function agregar(file, avance, extra = {}) {
     d.paginas = pg.length; pg.forEach((w, i) => txt.push({ ...p, id: `${id}|${i + 1}`, p: i + 1, r: PH / PW, pal: w })); const c = lienzo(260, 260 * PH / PW); pintarTexto(c, pg[0]); d.tapa = c.toDataURL('image/jpeg', .75);
   }
   if (txt.length) await guardar('texto', ...txt);
-  await guardar('archivos', { id, blob: file.slice(0, file.size, file.type) }); await guardar('docs', d);
+  await guardar('archivos', { id, blob: new Blob([await file.arrayBuffer()], { type: file.type }) }); await guardar('docs', d);
   return d;
 }
 const opc = (data) => ({ data, standardFontDataUrl: base + 'standard_fonts/', isEvalSupported: false, enableXfa: false });
@@ -91,9 +91,9 @@ function pintarTexto(c, pal) {
 /* ---------- abrir ---------- */
 export class Doc {
   static async abrir(d) {
-    const o = new Doc(); o.d = d; const a = await leer('archivos', d.id); if (!a) throw new Error('Falta el archivo de este documento.');
+    const o = new Doc(); o.d = d; const a = await bytesDe(d.id); if (!a) throw Object.assign(new Error('El navegador perdió el archivo de este libro. Sus marcas y resúmenes siguen guardados.'), { falta: true });
     o.txt = new Map((await textosDe(d.id)).map((t) => [t.p, t]));
-    if (d.ext === 'pdf') o.pdf = await pdfjs.getDocument(opc(new Uint8Array(await a.blob.arrayBuffer()))).promise; else if (IMG.includes(d.ext)) o.img = await createImageBitmap(a.blob);
+    if (d.ext === 'pdf') o.pdf = await pdfjs.getDocument(opc(a)).promise; else if (IMG.includes(d.ext)) o.img = await createImageBitmap(new Blob([a], { type: d.mime }));
     return o;
   }
   razon(p) { return this.txt.get(p)?.r || 1.414; }

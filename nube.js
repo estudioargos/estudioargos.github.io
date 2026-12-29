@@ -139,7 +139,7 @@ async function archivos() {
 }
 /** Trae el libro y su texto si todavía no están en esta computadora. */
 export async function asegurar(d) {
-  if (!hay || !N.cuenta) return; if (!(await D.leer('archivos', d.id)) && d.drive) { const b = await bajar(d.drive); await D.escribir('archivos', { id: d.id, blob: new Blob([b], { type: d.mime }) }); }
+  if (!hay || !N.cuenta) return; if (d.drive && !(await D.bytesDe(d.id))) { const b = await bajar(d.drive); await D.escribir('archivos', { id: d.id, blob: new Blob([b], { type: d.mime }) }); }
   if (d.txt && !pend.has(d.id)) { const v = (await D.leer('local', 'v|' + d.id))?.v; if (v !== d.txtv) try { const t = JSON.parse(await (await bajar(d.txt)).text()).map((x) => D.sanear('texto', x)).filter((x) => x?.doc === d.id); if (t.length) await D.escribir('texto', ...t); await D.escribir('local', { id: 'v|' + d.id, v: d.txtv }); } catch (e) { if (!(await D.textosDe(d.id)).length) throw e; } }
 }
 export async function traerTextos(ds) { for (const d of ds) if (!(await D.textosDe(d.id)).length) await asegurar(d).catch(() => {}); }

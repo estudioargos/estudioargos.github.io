@@ -38,5 +38,8 @@ const fichas = (s) => norma(s).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter
 export function cual(texto, ms) {
   const a = fichas(texto), na = a.filter((x) => /^\d$/.test(x))[0], pa = a.filter((x) => !/^\d$/.test(x)); if (!pa.length) return null; const p = (x) => PESO[x] || 1, S = (l) => l.reduce((s, x) => s + p(x), 0);
   const r = ms.map((m, i) => { const b = fichas(m.nombre), nb = b.filter((x) => /^\d$/.test(x))[0], pb = b.filter((x) => !/^\d$/.test(x)), c = pa.filter((x) => pb.some((y) => igual(x, y))), v = pb.filter((x) => pa.some((y) => igual(x, y))); return { m, i, v: S(c) / S(pa) * .75 + S(v) / S(pb) * .25 - (na && nb && na !== nb ? .6 : na && !nb ? .15 : !na && nb ? .04 : 0) }; }).sort((x, y) => y.v - x.v || x.i - y.i);
-  return r[0]?.v >= .6 ? { m: r[0].m, seguro: r[0].v > .72 && !(r[1] && r[0].v - r[1].v < .08) } : null;
+  if (!(r[0]?.v >= .6)) return null; const base = (m) => fichas(m.nombre).filter((x) => !/^\d$/.test(x)).join(' '), g = r[0].m;
+  // si el mensaje no aclara el número y el plan tiene I y II, se proponen todas
+  const fam = !na && fichas(g.nombre).some((x) => /^\d$/.test(x)) ? ms.filter((m) => base(m) === base(g)) : [g];
+  return { m: g, ms: fam.length > 1 ? fam : [g], seguro: r[0].v > .72 && !(r[1] && r[0].v - r[1].v < .08) };
 }
