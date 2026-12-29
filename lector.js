@@ -41,10 +41,10 @@ function componer(ps) {
 }
 
 /* ---------- agregar ---------- */
-export async function agregar(file, avance) {
+export async function agregar(file, avance, extra = {}) {
   const e = ext(file.name); if (!ACEPTA.split(',').includes('.' + e)) throw new Error(`«${file.name}»: ese tipo de archivo no se puede abrir.`);
   const id = nuevoId(), ahora = Date.now(), nombre = file.name.replace(/\.[^.]+$/, '');
-  const d = { id, nombre, ext: e, mime: file.type, tam: file.size, creado: ahora, mod: ahora, ultima: 1, temas: [], leidas: 0 }, txt = [];
+  const d = { id, nombre, ext: e, mime: file.type, tam: file.size, creado: ahora, mod: ahora, ultima: 1, temas: [], ...extra }, txt = [];
   const p = { id: '', doc: id };
   if (e === 'pdf') {
     let pdf; try { pdf = await pdfjs.getDocument(opc(new Uint8Array(await file.arrayBuffer()))).promise; } catch (x) { throw new Error(x?.name === 'PasswordException' ? `«${file.name}» tiene contraseña.` : `«${file.name}» está dañado o no es un PDF.`); }

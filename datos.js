@@ -1,10 +1,12 @@
-// Datos: todo queda en el navegador de esta computadora (IndexedDB). Nada se envía a internet.
-export const ALM = ['docs', 'archivos', 'texto', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes'];
+// Datos: el navegador guarda una copia de trabajo (IndexedDB). Con cuenta de Google, nube.js la lleva al Drive de la persona.
+export const ALM = ['docs', 'archivos', 'texto', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos'];
+export const SINC = ['docs', 'marcas', 'resumenes', 'temas', 'tarjetas', 'ajustes', 'compartidos'];
+export const gancho = { cambio: null };
 let bd;
 export function abrir() {
   return new Promise((ok, mal) => {
-    const r = indexedDB.open('argos-estudio', 1);
-    r.onupgradeneeded = () => ALM.forEach((a) => {
+    const r = indexedDB.open('argos-estudio', 2);
+    r.onupgradeneeded = () => [...ALM, 'borrados', 'local'].forEach((a) => {
       if (r.result.objectStoreNames.contains(a)) return;
       const s = r.result.createObjectStore(a, { keyPath: 'id' });
       if (a === 'texto') s.createIndex('doc', 'doc');
@@ -17,13 +19,16 @@ const pedir = (r) => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result)
 export const leer = (a, id) => pedir(bd.transaction(a).objectStore(a).get(id));
 export const todos = (a) => pedir(bd.transaction(a).objectStore(a).getAll());
 export const textosDe = (doc) => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(doc));
-export function guardar(a, ...xs) {
+export async function guardar(a, ...xs) { await escribir(a, ...xs); if (SINC.includes(a) || a === 'texto') gancho.cambio?.(a, xs); }
+export function escribir(a, ...xs) {
   return new Promise((ok, mal) => {
     const t = bd.transaction(a, 'readwrite'); xs.forEach((x) => t.objectStore(a).put(x));
     t.oncomplete = () => ok(); t.onerror = t.onabort = () => mal(t.error);
   });
 }
-export function borrar(a, ...ids) {
+export async function borrar(a, ...ids) { if (SINC.includes(a) && ids.length) await escribir('borrados', ...ids.map((x) => ({ id: `${a}|${x}`, mod: Date.now() }))); await sacar(a, ...ids); if (SINC.includes(a)) gancho.cambio?.(a, []); }
+export const vaciar = () => new Promise((ok, mal) => { const n = [...ALM, 'borrados', 'local'], t = bd.transaction(n, 'readwrite'); n.forEach((a) => t.objectStore(a).clear()); t.oncomplete = () => ok(); t.onerror = () => mal(t.error); });
+export function sacar(a, ...ids) {
   return new Promise((ok, mal) => {
     const t = bd.transaction(a, 'readwrite'); ids.forEach((x) => t.objectStore(a).delete(x));
     t.oncomplete = () => ok(); t.onerror = t.onabort = () => mal(t.error);
@@ -112,16 +117,33 @@ export async function restaurar(f) {
   if (!z['datos.json']) throw new Error('Ese archivo no es una copia de Argos Estudio.');
   const j = JSON.parse(fflate.strFromU8(z['datos.json']));
   if (j.programa !== 'Argos Estudio' || j.version > 1) throw new Error('Esa copia es de una versión más nueva del programa.');
-  const ID = /^[\w:|-]{1,80}$/; let n = 0;
+  let n = 0;
   for (const a of ALM) {
     if (a === 'archivos') continue;
-    const xs = (Array.isArray(j.datos[a]) ? j.datos[a] : []).filter((x) => x && ID.test(x.id));
+    const xs = (Array.isArray(j.datos[a]) ? j.datos[a] : []).map((x) => sanear(a, x)).filter(Boolean);
     const ya = new Map((await todos(a)).map((x) => [x.id, x]));
     // si está en los dos lados, queda el modificado más tarde
-    const va = xs.filter((x) => { const y = ya.get(x.id); return !y || (x.mod || 0) > (y.mod || 0); });
-    if (a === 'resumenes') va.forEach((x) => { x.html = limpiar(x.html); });
+    const va = xs.filter((x) => { const y = ya.get(x.id); if (!y && a !== 'texto') x.mod = Date.now(); if (!y && a === 'docs') { delete x.drive; delete x.txt; delete x.txtv; } return !y || (x.mod || 0) > (y.mod || 0); });
     if (va.length) { await guardar(a, ...va); if (a !== 'texto') n += va.length; }
   }
   for (const x of j.datos.docs || []) { const b = z['archivos/' + x.id]; if (b && ID.test(x.id) && !(await leer('archivos', x.id))) await guardar('archivos', { id: x.id, blob: new Blob([b], { type: x.mime || '' }) }); }
   return n;
+}
+
+/* Lo que viene de afuera (copias, Drive, otras personas) se rearma campo por campo: nada más entra. */
+const ID = /^[\w:-]{1,90}(\|\d{1,6})?$/, id_ = (x) => typeof x === 'string' && ID.test(x) ? x : '', T = (x, n = 2e5) => typeof x === 'string' ? x.slice(0, n) : '', N = (x, d = 0) => Number.isFinite(+x) && x !== null ? +x : d, FE = (x) => /^\d{4}-\d\d-\d\d$/.test(x) ? x : '';
+const en = (x, a, b, d) => { const n = Math.round(N(x, d)); return n >= a && n <= b ? n : d; }, dr = (x) => typeof x === 'string' && /^[\w-]{10,120}$/.test(x) ? x : undefined;
+export function sanear(a, x) {
+  if (!x || typeof x !== 'object') return null; const id = a === 'ajustes' || a === 'borrados' ? (/^[\w:|-]{1,140}$/.test(x.id) ? x.id : '') : id_(x.id); if (!id) return null; const b = { id, mod: N(x.mod) }; if (x.de) b.de = T(x.de, 120); if (x.imp) b.imp = N(x.imp);
+  switch (a) {
+    case 'docs': return { ...b, nombre: T(x.nombre, 300) || 'Documento', ext: /^[a-z]{3,4}$/.test(x.ext) ? x.ext : 'pdf', mime: T(x.mime, 120), tam: N(x.tam), creado: N(x.creado), visto: N(x.visto) || undefined, ultima: en(x.ultima, 1, 1e5, 1), paginas: en(x.paginas, 1, 1e5, 1), temas: (Array.isArray(x.temas) ? x.temas : []).map(id_).filter(Boolean), tapa: /^data:image\/jpeg;base64,[\w+/=]+$/.test(x.tapa) ? x.tapa : '', drive: dr(x.drive), propio: x.propio ? 1 : 0, txt: dr(x.txt), txtv: N(x.txtv) || undefined };
+    case 'marcas': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), color: en(x.color, 1, 5, 1), rec: x.rec ? 1 : 0, r: (Array.isArray(x.r) ? x.r : []).filter((q) => Array.isArray(q) && q.length === 4).map((q) => q.map((n) => N(n))), t: T(x.t), nota: T(x.nota), tema: id_(x.tema), creado: N(x.creado) };
+    case 'resumenes': return { ...b, titulo: T(x.titulo, 300), html: limpiar(T(x.html, 5e6)), doc: id_(x.doc), tema: id_(x.tema), creado: N(x.creado) };
+    case 'temas': return { ...b, conc: en(x.conc, 0, 2, 1), nombre: T(x.nombre, 300), av: [0, 25, 50, 75, 100].includes(x.av) ? x.av : 0, orden: N(x.orden) };
+    case 'tarjetas': return { ...b, preg: T(x.preg), resp: T(x.resp), tema: id_(x.tema), doc: id_(x.doc), pag: en(x.pag, 0, 1e5, 0), vence: FE(x.vence) || hoy(), int: N(x.int), fac: N(x.fac, 2.5), reps: N(x.reps) };
+    case 'ajustes': { const k = { examen: FE, titulo: FE, concurso: (v) => en(v, 0, 2, 1), pide: (v) => [0, 1, 2].map((i) => v?.[i] == null ? null : N(v[i])), copia: N, ancho: (v) => en(v, 24, 68, 50) }[id]; return k ? { ...b, v: k(x.v) } : null; }
+    case 'compartidos': return { ...b, titulo: T(x.titulo, 300), con: (Array.isArray(x.con) ? x.con : []).map((c) => T(c, 200)), que: T(x.que, 600), file: dr(x.file), fecha: N(x.fecha) };
+    case 'texto': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), r: N(x.r, 1.414), ocr: x.ocr ? 1 : undefined, pal: (Array.isArray(x.pal) ? x.pal : []).map((w) => ({ t: T(w?.t, 400), x: N(w?.x), y: N(w?.y), w: N(w?.w), h: N(w?.h), ...(w?.g ? { g: 1 } : {}) })) };
+    case 'borrados': return b;
+  } return null;
 }
