@@ -156,11 +156,27 @@ export async function autoNuevo() {
 }
 export const cajaAuto = () => { const l = autos().map((a) => [a, lista().find((x) => x.f === a.g)]).filter(([, x]) => x); return `<div class="blk"><div class="f"><h3>Libros que se comparten solos</h3><button class="btn sep" data-a="gautonuevo">${l.length ? 'Cambiar' : 'Activar'}</button></div>${l.map(([a, x]) => { const g = G.get(x.f); return `<div class="row"><i class="dot d4"></i><span style="flex:1"><a href="#grupo/${x.f}">${esc(g?.s ? titulo(g) : x.n)}</a><br><small>${a.ti.map((t) => PL[t]).join(', ')}</small></span></div>`; }).join('') || '<p class="s" style="margin-top:8px">Elija con quiénes, y cada libro que agregue a la Biblioteca les llega sin que tenga que mandarlo.</p>'}</div>`; };
 export const hayAuto = () => autos().length > 0;
+const titLibro = (d) => d.obra && d.tomo ? `${d.obra}, tomo ${d.tomo}` : d.nombre;
+/** Los tomos que uní o separé después de compartir pasan al grupo; los de los demás, a los libros que recibí. */
+function misTomos(g) {
+  let c = false; for (const [k, x] of Object.entries(g.s.ap)) { if (x.x || !x.l || x.de !== yo()) continue; const d = C.nom('docs', k.slice(2)); if (!d || (d.drive && d.drive !== x.l)) continue; const ob = T(d.obra, 200), to = ob ? num(d.tomo) : 0, t = T(titLibro(d), 300); if (x.ob === ob && (x.to || 0) === to && x.t === t) continue; mide(g, 'ap', k, { ...x, ob, to, t }); g.rev = (g.rev || 0) + 1; c = true; }
+  return c;
+}
+async function tomosAjenos(gs) {
+  const l = new Map(); for (const g of gs) for (const x of Object.values(g.s.ap)) { if (x.x || !x.l || x.de === yo()) continue; const d = C.S.docs.find((q) => (x.hu && q.huella === x.hu) || q.drive === x.l); if (!d) continue; const n = nombre(g, x.de), v = { d, x, n, o: +(d.de === n) }, y = l.get(d.id); if (!y || v.o > y.o || (v.o === y.o && x.m > y.x.m)) l.set(d.id, v); }
+  let ob = '', de = '', n = 0; for (const { d, x, n: q } of l.values()) { const c = C.sigueTomo(d, x.ob, x.to); if (!c) continue; const cam = (d.obra || '') !== c.obra || (d.tomo || 0) !== c.tomo; await C.pon('docs', Object.assign(d, c)); if (cam) { n++; if (c.obra) { ob = c.obra; de = q; } } }
+  if (!n) return; if (/^#biblioteca(\/|$)/.test(location.hash) && !C.dlg.open) C.ir(); C.aviso(ob ? `Los tomos de «${ob}» quedaron unidos, como los tiene ${de}` : 'Se separaron tomos, como los tiene quien los compartió');
+}
+async function tomosAlDia(grave) {
+  const gs = []; for (const x of lista()) { const g = await cargaG(x.f); if (g.s) gs.push(g); }
+  for (const g of gs) if (misTomos(g) || g.pen) { g.pen = 1; await guardaG(g); try { await pasar(g); g.pen = 0; if (abierto() && V.f === g.f) pinta(g); } catch (e) { grave(e); } }
+  await tomosAjenos(gs);
+}
 let andando = false;
 /** Publica en cada grupo los libros nuevos que ya están en Drive. */
 export async function compartiendo() {
   if (andando || !NU.conectado() || N.estado !== 'guardado') return; andando = true; const grave = (e) => { if (e.red || e instanceof NU.SinSesion) throw e; };
-  try { for (const a0 of autos()) { if (!lista().some((x) => x.f === a0.g)) { await ponAuto(a0.g, null); continue; } const g = await cargaG(a0.g); if (!g.s) await pasar(g); let a = autoDe(a0.g); const con = otros(g).map(([c]) => c), l = mios(a).filter((d) => d.drive);
+  try { await tomosAlDia(grave); for (const a0 of autos()) { if (!lista().some((x) => x.f === a0.g)) { await ponAuto(a0.g, null); continue; } const g = await cargaG(a0.g); if (!g.s) await pasar(g); let a = autoDe(a0.g); const con = otros(g).map(([c]) => c), l = mios(a).filter((d) => d.drive);
     // quien entró después recibe también lo anterior
     const fal = con.filter((c) => !a.con.includes(c)); if (fal.length) { for (const x of Object.values(g.s.ap)) if (!x.x && x.l && x.de === yo()) await NU.invitar(x.l, fal, '', 'reader', false).catch(grave); a = { ...a, con: [...a.con, ...fal] }; await ponAuto(a.g, a); }
     if (!l.length) continue; const ok = [], no = [];
