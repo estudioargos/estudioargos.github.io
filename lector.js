@@ -43,7 +43,7 @@ function componer(ps) {
 /* ---------- agregar ---------- */
 export async function agregar(file, avance, extra = {}) {
   const e = ext(file.name); if (!ACEPTA.split(',').includes('.' + e)) throw new Error(`«${file.name}»: ese tipo de archivo no se puede abrir.`);
-  const id = nuevoId(), ahora = Date.now(), nombre = file.name.replace(/\.[^.]+$/, '');
+  const id = nuevoId(), ahora = Date.now(), nombre = file.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();
   const d = { id, nombre, ext: e, mime: file.type, tam: file.size, creado: ahora, mod: ahora, ultima: 1, temas: [], tipo: detectar(nombre), ...extra }, txt = [];
   const p = { id: '', doc: id };
   if (e === 'pdf') {
