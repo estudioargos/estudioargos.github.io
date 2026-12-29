@@ -1,7 +1,7 @@
 // Permite abrir el programa sin internet después de la primera vez. Al publicar cambios, subir el número.
-const V = 'argos-estudio-1';
+const V = 'argos-estudio-2';
 const FIJOS = ['pdf.min.mjs', 'pdf.worker.min.mjs', 'fflate.js', 'tesseract.min.js', 'worker.min.js', 'tesseract-core-simd-lstm.wasm.js', 'spa.traineddata'].map((x) => 'lib/' + x);
-const PROPIOS = ['./', 'app.js', 'datos.js', 'lector.js', 'app.css', 'ojo.png', 'logo.png', 'icono-192.png', 'manifest.webmanifest', ...['ubuntu-latin-300-normal', 'ubuntu-latin-400-normal', 'ubuntu-latin-500-normal', 'source-serif-4-latin-400-normal', 'source-serif-4-latin-400-italic', 'source-serif-4-latin-600-normal'].map((x) => `fuentes/${x}.woff2`)];
+const PROPIOS = ['./', 'app.js', 'datos.js', 'lector.js', 'app.css', 'ojo.png', 'logo.png', 'icono-192.png', 'manifest.webmanifest', 'concursos.json', ...['ubuntu-latin-300-normal', 'ubuntu-latin-400-normal', 'ubuntu-latin-500-normal', 'source-serif-4-latin-400-normal', 'source-serif-4-latin-400-italic', 'source-serif-4-latin-600-normal'].map((x) => `fuentes/${x}.woff2`)];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(V).then((c) => c.addAll([...PROPIOS, ...FIJOS]))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith('argos-estudio-') && x !== V).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

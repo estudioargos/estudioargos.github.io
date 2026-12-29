@@ -63,3 +63,4 @@ dialog form{padding:22px 24px;display:grid;gap:14px}.fin{display:flex;gap:8px;ju
 mark{background:#ffd34d;color:inherit}
 @media(max-width:900px){.ini{grid-template-columns:minmax(0,1fr)}#nav{width:64px;align-items:center}#nav a span,.marca span{display:none}#nav a .n{display:none}.pg{padding:18px 16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+details summary{cursor:pointer;color:var(--ac);padding:4px 0}details p{margin-top:4px}ul li{margin-bottom:4px}
