@@ -113,6 +113,7 @@ async function una() {
     if ((await ficha(N.loc.datos, 'version')).version !== rem.v) { otra = true; return; }
     const r = await subir(json({ programa: 'Argos Estudio', version: 2, datos: d }), {}, N.loc.datos); rem = { v: r.version, m };
   }
+  await aliviar(null, N.abierto).catch(() => {});
   await D.escribir('local', { id: 'base', m: Object.fromEntries(d.resumenes.map((x) => [x.id, x.mod])) });
 }
 async function mezclar(j) {
@@ -137,12 +138,21 @@ async function archivos() {
     if (x) { const n = { ...((await D.leer('docs', d.id)) || d), ...x, mod: Date.now() }; await D.escribir('docs', n); if (x.txtv) { await D.escribir('local', { id: 'v|' + d.id, v: x.txtv }); if (!pend.has(d.id)) await D.sacar('local', 'txt|' + d.id); } await N.mezclado?.(true); }
   }
 }
+/* espacio: en esta computadora quedan los libros usados últimamente; el resto se vuelve a traer de Drive al abrirlo */
+export const TOPE = 300e6;
+export const tope = async () => (await D.leer('local', 'tope'))?.v ?? TOPE;
+export async function aliviar(max, menos) {
+  if (!hay || !N.cuenta || !vale()) return 0; max ??= await tope(); if (max < 0) return 0;
+  const aca = new Set(await D.claves('archivos')), l = (await D.todos('docs')).filter((d) => aca.has(d.id)).sort((a, b) => (a.visto || a.creado || 0) - (b.visto || b.creado || 0)); let t = l.reduce((n, d) => n + d.tam, 0), sacado = 0;
+  for (const d of l) { if (t <= max) break; if (!d.drive || d.id === menos || pend.has(d.id)) continue; let f; try { f = await ficha(d.drive, 'trashed'); } catch { continue; } if (f.trashed) continue; await D.sacar('archivos', d.id); t -= d.tam; sacado += d.tam; }
+  return sacado;
+}
 /** Trae el libro y su texto si todavía no están en esta computadora. */
-export async function asegurar(d) {
-  if (!hay || !N.cuenta) return; if (d.drive && !(await D.bytesDe(d.id))) { const b = await bajar(d.drive); await D.escribir('archivos', { id: d.id, blob: new Blob([b], { type: d.mime }) }); }
+export async function asegurar(d, soloTexto) {
+  if (!hay || !N.cuenta) return; if (!soloTexto && d.drive && !(await D.bytesDe(d.id))) { const b = await bajar(d.drive); await D.escribir('archivos', { id: d.id, blob: new Blob([b], { type: d.mime }) }); aliviar(null, d.id).catch(() => {}); }
   if (d.txt && !pend.has(d.id)) { const v = (await D.leer('local', 'v|' + d.id))?.v; if (v !== d.txtv) try { const t = JSON.parse(await (await bajar(d.txt)).text()).map((x) => D.sanear('texto', x)).filter((x) => x?.doc === d.id); if (t.length) await D.escribir('texto', ...t); await D.escribir('local', { id: 'v|' + d.id, v: d.txtv }); } catch (e) { if (!(await D.textosDe(d.id)).length) throw e; } }
 }
-export async function traerTextos(ds) { for (const d of ds) if (!(await D.textosDe(d.id)).length) await asegurar(d).catch(() => {}); }
+export async function traerTextos(ds) { for (const d of ds) if (!(await D.textosDe(d.id)).length) await asegurar(d, true).catch(() => {}); }
 
 /* ---------- compartir ---------- */
 export async function compartir(blob, titulo, correos, mensaje) {

@@ -20,8 +20,15 @@ const pedir = (r) => new Promise((ok, mal) => { r.onsuccess = () => ok(r.result)
 export const roto = (e) => ['UnknownError', 'InvalidStateError', 'TransactionInactiveError', 'NotReadableError', 'NotFoundError'].includes(e?.name) || (e instanceof TypeError && !bd);
 async function firme(f) { for (let n = 0; ; n++) try { if (!bd) await abrir(); return await f(); } catch (e) { if (n > 1 || !roto(e)) throw e; await new Promise((ok) => setTimeout(ok, 150 * (n + 1))); try { bd?.close(); } catch { /* ya cerrada */ } bd = null; } }
 export const leer = (a, id) => firme(() => pedir(bd.transaction(a).objectStore(a).get(id)));
-export const todos = (a) => firme(() => pedir(bd.transaction(a).objectStore(a).getAll()));
-export const textosDe = (doc) => firme(() => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(doc)));
+// El texto de cada página se guarda apretado (palabras en una sola cadena y posiciones en binario): ocupa varias veces menos
+const aprieta = (x) => { if (!Array.isArray(x.pal)) return x; const { pal, ...q } = x, c = new Float32Array(pal.length * 4); let g = []; pal.forEach((w, k) => { c.set([w.x, w.y, w.w, w.h], k * 4); if (w.g) g.push(k); }); return { ...q, tx: pal.map((w) => String(w.t).replace(/\n/g, ' ')).join('\n'), xy: c, ne: g }; };
+const R5 = (n) => Math.round(n * 1e5) / 1e5, suelta = (x) => { if (!x?.xy) return x; const { tx, xy, ne, ...q } = x, g = new Set(ne); return { ...q, pal: xy.length ? tx.split('\n').map((t, k) => ({ t, x: R5(xy[k * 4]), y: R5(xy[k * 4 + 1]), w: R5(xy[k * 4 + 2]), h: R5(xy[k * 4 + 3]), ...(g.has(k) ? { g: 1 } : {}) })) : [] }; };
+export const claves = (a) => firme(() => pedir(bd.transaction(a).objectStore(a).getAllKeys()));
+export const todos = async (a) => { const l = await firme(() => pedir(bd.transaction(a).objectStore(a).getAll())); return a === 'texto' ? l.map(suelta) : l; };
+/** Pasa al formato chico el texto guardado por versiones anteriores. */
+export async function compactar(docs) { if ((await leer('local', 'compacto'))?.v) return; for (const d of docs) { const l = (await firme(() => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(d)))).filter((x) => x.pal); for (let i = 0; i < l.length; i += 40) await escribir('texto', ...l.slice(i, i + 40)); } await escribir('local', { id: 'compacto', v: 1 }); }
+export const huella = async (b) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
+export const textosDe = async (doc) => (await firme(() => pedir(bd.transaction('texto').objectStore('texto').index('doc').getAll(doc)))).map(suelta);
 /** Contenido de un libro, o null si el navegador ya no lo puede leer. */
 export async function bytesDe(id) { try { const a = await leer('archivos', id); return a ? new Uint8Array(await a.blob.arrayBuffer()) : null; } catch (e) { if (!roto(e)) throw e; return null; } }
 /** Lee registro por registro lo que todavía se pueda; mal = claves que no se pudieron leer. */
@@ -34,7 +41,7 @@ export async function rehacer(r) {
 export const ALMACENES = [...ALM, 'borrados', 'local'];
 export async function guardar(a, ...xs) { await escribir(a, ...xs); if (SINC.includes(a) || a === 'texto') gancho.cambio?.(a, xs); }
 export const escribir = (a, ...xs) => firme(() => new Promise((ok, mal) => {
-  const t = bd.transaction(a, 'readwrite'); let er; xs.forEach((x) => { const q = t.objectStore(a).put(x); q.onerror = () => { er = q.error; }; });
+  const t = bd.transaction(a, 'readwrite'); let er; xs.forEach((x) => { const q = t.objectStore(a).put(a === 'texto' ? aprieta(x) : x); q.onerror = () => { er = q.error; }; });
   t.oncomplete = () => ok(); t.onabort = () => mal(er || t.error || new DOMException('No se pudo guardar', 'UnknownError'));
 }));
 export async function borrar(a, ...ids) { if (SINC.includes(a) && ids.length) await escribir('borrados', ...ids.map((x) => ({ id: `${a}|${x}`, mod: Date.now() }))); await sacar(a, ...ids); if (SINC.includes(a)) gancho.cambio?.(a, []); }
@@ -161,7 +168,7 @@ const en = (x, a, b, d) => { const n = Math.round(N(x, d)); return n >= a && n <
 export function sanear(a, x) {
   if (!x || typeof x !== 'object') return null; const id = a === 'ajustes' || a === 'borrados' ? (/^[\w:|-]{1,140}$/.test(x.id) ? x.id : '') : id_(x.id); if (!id) return null; const b = { id, mod: N(x.mod) }; if (x.de) b.de = T(x.de, 120); if (x.imp) b.imp = N(x.imp);
   switch (a) {
-    case 'docs': return { ...b, nombre: T(x.nombre, 300) || 'Documento', obra: T(x.obra, 200), tomo: en(x.tomo, 0, 999, 0), ext: /^[a-z]{3,4}$/.test(x.ext) ? x.ext : 'pdf', mime: T(x.mime, 120), tam: N(x.tam), creado: N(x.creado), visto: N(x.visto) || undefined, ultima: en(x.ultima, 1, 1e5, 1), paginas: en(x.paginas, 1, 1e5, 1), temas: (Array.isArray(x.temas) ? x.temas : []).map(id_).filter(Boolean), mats: (Array.isArray(x.mats) ? x.mats : []).map(id_).filter(Boolean), tipo: TIPOS.includes(x.tipo) ? x.tipo : '', tapa: /^data:image\/jpeg;base64,[\w+/=]+$/.test(x.tapa) ? x.tapa : '', drive: dr(x.drive), propio: x.propio ? 1 : 0, txt: dr(x.txt), txtv: N(x.txtv) || undefined };
+    case 'docs': return { ...b, nombre: T(x.nombre, 300) || 'Documento', obra: T(x.obra, 200), tomo: en(x.tomo, 0, 999, 0), suelto: x.suelto ? 1 : undefined, huella: /^[0-9a-f]{64}$/.test(x.huella) ? x.huella : undefined, ext: /^[a-z]{3,4}$/.test(x.ext) ? x.ext : 'pdf', mime: T(x.mime, 120), tam: N(x.tam), creado: N(x.creado), visto: N(x.visto) || undefined, ultima: en(x.ultima, 1, 1e5, 1), paginas: en(x.paginas, 1, 1e5, 1), temas: (Array.isArray(x.temas) ? x.temas : []).map(id_).filter(Boolean), mats: (Array.isArray(x.mats) ? x.mats : []).map(id_).filter(Boolean), tipo: TIPOS.includes(x.tipo) ? x.tipo : '', tapa: /^data:image\/jpeg;base64,[\w+/=]+$/.test(x.tapa) ? x.tapa : '', drive: dr(x.drive), propio: x.propio ? 1 : 0, txt: dr(x.txt), txtv: N(x.txtv) || undefined };
     case 'marcas': return { ...b, doc: id_(x.doc), p: en(x.p, 1, 1e5, 1), color: en(x.color, 1, 5, 1), rec: x.rec ? 1 : 0, r: (Array.isArray(x.r) ? x.r : []).filter((q) => Array.isArray(q) && q.length === 4).map((q) => q.map((n) => N(n))), t: T(x.t), nota: T(x.nota), tema: id_(x.tema), creado: N(x.creado) };
     case 'resumenes': return { ...b, titulo: T(x.titulo, 300), html: limpiar(T(x.html, 5e6)), mats: (Array.isArray(x.mats) ? x.mats : []).map(id_).filter(Boolean), doc: id_(x.doc), tema: id_(x.tema), creado: N(x.creado) };
     case 'temas': return { ...b, conc: en(x.conc, 0, 2, 1), nombre: T(x.nombre, 300), av: [0, 25, 50, 75, 100].includes(x.av) ? x.av : 0, orden: N(x.orden) };
