@@ -5,7 +5,7 @@ export const entidades = (s) => s.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.
 export const renglones = (h) => entidades(h.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|noscript|head)\b[\s\S]*?<\/\1>/gi, ' ').replace(/\n/g, ' ').replace(/<br\s*\/?>|<\/?(div|p|li|h\d|section|article|td|tr|ul|ol|table|blockquote)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')).split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
 const NUM = '(?:[IVXLC]+|\\d{1,2}|(?:PRIMER|SEGUND|TERCER|CUART|QUINT|SEXT|S[EÉ]PTIM|OCTAV|NOVEN|D[EÉ]CIM|[UÚ]NIC)[OA]?|PRELIMINAR|FINAL)';
 const RUB = new RegExp(`^(LIBRO|T[IÍ]TULO|CAP[IÍ]TULO|SECCI[OÓ]N)\\s+(${NUM}(?:\\s+(?:BIS|TER))?)(?=$|[\\s.:\\-–—])[\\s.:\\-–—]*(.*)$`, 'i'), NIV = { L: 0, T: 1, C: 2, S: 3 };
-const ART = /^\s*(ART[IÍ]CULO|Art[ií]culo|ART\.|Art\.)\s*(\d{1,4})\s*[°ºª:]?\s*((?:[Bb][Ii][Ss]|[Tt][Ee][Rr]|[Qq][Uu][AaÁá][Tt][Ee][Rr]|quinqui?es?|sexies|septies|octies|nonies|decies|QUINQUIES|SEXIES|SEPTIES|OCTIES|tercero|cuarto|quinto|sexto)(?![a-záéíóú])|\(\d\))?\s*[°º]?\s*[.\-–—:][\s.\-–—:]*(.*)$/;
+const ART = /^\s*(ART[IÍ]CULO|Art[ií]culo|ART\.|Art\.)\s*(\d{1,4})\s*[°ºª:]?\s*((?:[Bb][Ii][Ss]|[Tt][Ee][Rr]|[Qq][Uu][AaÁá][Tt][Ee][Rr]|[Qq]uinqui?es?|[Ss]exies|[Ss]epties|[Oo]cties|[Nn]onies|[Dd]ecies|QUINQUIES|SEXIES|SEPTIES|OCTIES|tercero|cuarto|quinto|sexto)(?![a-záéíóú])|\(\d\))?\s*[°º]?\s*[.\-–—:][\s.\-–—:]*(.*)$/;
 const NOTA = /^\(\s*(?:art[ií]culo|nota|inciso|p[aá]rrafo|apartado|multa|texto|ver |.{0,90}(?:sustitu|incorpor|derog|modific|observ|renumer))/i;
 const FIN = /^(antecedentes normativos|acerca de esta norma|firmantes?\b|dad[ao] en la sala|normas que modifica)/i, RUIDO = /^(texto de la ley n.{0,40}actualizado hasta.*|p[aá]gina \d+|\f|-->|"[^"]*"> -->|\d{1,3})$/i;
 const cap = (s) => { const t = s.trim().replace(/[.\s]+$/, ''); return t === t.toUpperCase() ? t.toLowerCase().replace(/(^|\. |: )(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : t; };
@@ -14,7 +14,7 @@ export function unir(ls) {
   const l = ls.map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x && !RUIDO.test(x)), an = l.map((x) => x.length).sort((a, b) => a - b), W = an[Math.floor(an.length * .85)] || 80, out = []; let ant = '';
   for (const x of l) { const corta = !out.length || /^(\d{1,2}\s?[°º.)]|[a-zñ]\s?\)|[ivx]{1,4}\)|[-–•*])\s*\S/.test(x) || ART.test(x) && /^\s*A/.test(x) || RUB.test(x) || NOTA.test(x) || /\)$/.test(ant) && /^\(/.test(out.at(-1)) || (/[.:;]["”]?$/.test(ant) && ant.length < W * .9) || (ant === ant.toUpperCase() && x !== x.toUpperCase()); if (corta) out.push(x); else out[out.length - 1] = /[a-záéíóúñ]-$/i.test(out.at(-1)) && /^[a-záéíóúñ]/.test(x) ? out.at(-1).slice(0, -1) + x : `${out.at(-1)} ${x}`; ant = x; } return out;
 }
-const ALIAS = { quinquie: 'quinquies', quinque: 'quinquies', tercero: 'ter', cuarto: 'quater', quinto: 'quinquies', sexto: 'sexies' };
+const ALIAS = { quinquie: 'quinquies', quinque: 'quinquies', quinques: 'quinquies', tercero: 'ter', cuarto: 'quater', quinto: 'quinquies', sexto: 'sexies' };
 const sufijo = (s) => { const x = (s || '').toLowerCase().replace('á', 'a'); return ALIAS[x] || x; };
 /** Número de orden: 214 bis = 21401; 268 (2) = 26812. */
 export const clave = (n, s) => +n * 100 + (/^\(\d\)$/.test(s || '') ? 10 + +s[1] : Math.max(0, SUF.indexOf(sufijo(s))));
@@ -25,7 +25,9 @@ export function partir(ls, { pdf } = {}) {
   const arts = [], sueltas = [], niv = ['', '', '', '']; let act = null, rub = -1, ult = 0;
   for (const l of L) {
     if (FIN.test(l) && arts.length) break; const a = l.match(ART);
-    if (a) { const p = clave(a[2], a[3]); if (p > ult && (ult ? p - ult <= 6000 : p <= 300)) { ult = p; act = { p, n: `${+a[2]}${a[3] ? ' ' + sufijo(a[3]) : ''}`, ru: niv.filter(Boolean).join(' › '), ti: '', x: a[4].trim() ? [a[4].trim()] : [], no: [] }; arts.push(act); rub = -1; continue; } sueltas.push(l.slice(0, 120)); } else if (/^\s*ART[IÍ]CULO\s+\d/.test(l)) sueltas.push(l.slice(0, 120));
+    // «Reemplázase el artículo 204 del Código Penal por el siguiente: Artículo 204: …» es una cita de otra ley, no un artículo de esta
+    const cita = a && act && /^(reempl[aá]|incorp[oó]r|sustit|modif[ií]|agr[eé]g)/i.test(act.x[0] || '') && ![0, 1, 2, 3].includes(+a[2] - Math.floor(ult / 100));
+    if (a && !cita) { const p = clave(a[2], a[3]); if (p > ult && (ult ? p - ult <= 6000 : p <= 300)) { ult = p; act = { p, n: `${+a[2]}${a[3] ? ' ' + sufijo(a[3]) : ''}`, ru: niv.filter(Boolean).join(' › '), ti: '', x: a[4].trim() ? [a[4].trim()] : [], no: [] }; arts.push(act); rub = -1; continue; } sueltas.push(l.slice(0, 120)); } else if (!cita && /^\s*ART[IÍ]CULO\s+\d/.test(l)) sueltas.push(l.slice(0, 120));
     const r = /^[A-ZÁÉÍÓÚ]/.test(l) && l.length < 220 && l.match(RUB);
     if (r) { const k = NIV[r[1][0].toUpperCase()]; niv[k] = `${{ L: 'Libro', T: 'Título', C: 'Capítulo', S: 'Sección' }[r[1][0].toUpperCase()]} ${/^[ivxlc]+$/i.test(r[2]) ? r[2].toUpperCase() : r[2].toLowerCase()}`; for (let j = k + 1; j < 4; j++) niv[j] = ''; rub = k; if (r[3].trim() && !r[3].startsWith('(')) { niv[k] += `: ${cap(r[3])}`; rub = -2 - k; } act = null; continue; }
     if (!act) { if (rub >= 0 && !l.startsWith('(') && l.length < 160) { niv[rub] += `: ${cap(l)}`; rub = -2 - rub; } else if (arts.length && !l.startsWith('(')) sueltas.push(l.slice(0, 120)); continue; }
@@ -35,6 +37,7 @@ export function partir(ls, { pdf } = {}) {
     if (NOTA.test(l)) { act.no.push(l.replace(/^\(\s*|\s*\)$/g, '')); continue; }
     act.x.push(l);
   }
+  for (const a of arts) if (a.x.length === 1 && /^\(\s*art[ií]culo derogado/i.test(a.x[0])) { a.no.unshift(a.x.pop().replace(/^\(\s*|\s*\)$/g, '')); a.de = 1; }
   for (const a of arts) { const t = a.x[0] || '', m = t.match(/^([^–—]{3,140}?)\.\s?[-–—]+\s+(?=\S)/) || t.match(/^([A-ZÁÉÍÓÚÑ][^.;:]{2,100})\.\s+(?=[A-ZÁÉÍÓÚÑ¿“"])/); if (m && hasTit(arts)) { a.ti = m[1].trim(); a.x[0] = t.slice(m[0].length).trim(); } if (!a.x.length && !a.no.length) a.x.push('(Sin texto en la fuente)'); }
   return { arts, hasta, sueltas };
 }

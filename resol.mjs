@@ -19,6 +19,8 @@ export const FIRMANTES = [...new Set(CARGOS.map((c) => c.n))];
 const en = (c, f) => (!c.d || c.d <= f) && (!c.h || f <= c.h);
 /** Hasta una letra de diferencia: el OCR confunde letras cuando la firma pisa el sello. */
 function parecida(a, b) { if (a === b) return true; if (Math.abs(a.length - b.length) > 1 || b.length < 5) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let j = 0; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++; return Math.max(a.length, b.length) - i - j <= 1; }
+/** Quién tenía el cargo en esa fecha, si hay uno solo. */
+export const quienFirma = (o, f) => { const v = o && f ? CARGOS.filter((c) => c.o === o && c.d && en(c, f)) : []; return v.length === 1 ? v[0].n : ''; };
 const anio = (x) => { const n = +x < 100 ? 2000 + +x : +x; return n >= 2009 && n <= 2060 ? n : 0; };
 const numero = (t, re) => { for (const m of t.matchAll(re)) { const a = anio(m[2]); if (a && +m[1]) return [+m[1], a]; } return null; };
 const ORD = { primera: 1, segunda: 2, tercera: 3, cuarta: 4, quinta: 5 }, SEDE = { rosario: 2, 'venado tuerto': 3, reconquista: 4, rafaela: 5 };

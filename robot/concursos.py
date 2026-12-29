@@ -1,10 +1,13 @@
-"""Revisa las dos páginas de concursos, lee los llamados (con OCR) y guarda concursos.json.
+"""Revisa las páginas de concursos (MPA, jueces, fiscales, defensores y MPD), lee los llamados (con OCR) y guarda concursos.json.
 Lo ejecuta GitHub una vez por día (.github/workflows/concursos.yml). No usa datos de los usuarios."""
-import html, json, re, subprocess, sys, tempfile, unicodedata, urllib.request
+import html, json, re, subprocess, sys, tempfile, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 MPA = 'https://mpa.santafe.gov.ar'
 MAG = 'https://www.santafe.gov.ar/index.php/web/content/view/full/164068/(subtema)'
+SFE = 'https://www.santafe.gov.ar'
+JUE = SFE + '/index.php/web/content/view/full/118282/(subtema)'
+MPD = 'https://www.mpdsantafe.gob.ar'
 AHORA = datetime.now(timezone(timedelta(hours=-3)))
 MESES = 'enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split()
 
@@ -124,6 +127,129 @@ def lista_mag(h):
             if not any(x['url'] == u for x in out): out.append({'titulo': m[2].strip(), 'url': u})
     return out
 
+FECHA = r'(\d{1,2})\s*[º°]?\s+de\s+(' + '|'.join(MESES) + r'|setiembre)\s+(?:del?\s+(?:a[ñn]o\s+)?)?(\d{4})'
+
+def iso(d, m, a):
+    try: return date(int(a), MESES.index(m.lower().replace('setiembre', 'septiembre')) + 1, int(d)).isoformat()
+    except ValueError: return ''
+
+def plazos(t):
+    """Períodos de inscripción que dice el texto, como pares de fechas."""
+    t = re.sub(r'\s+', ' ', re.sub(r'(\d{1,2})/(\d{1,2})/(\d{4})', lambda m: f"{m[1]} de {MESES[int(m[2]) - 1]} de {m[3]}" if 1 <= int(m[2]) <= 12 else m[0], t)); out = []
+    for m in re.finditer(r'(?i)(inscripci[óo]n|inscribirse)', t):
+        z = t[max(0, m.start() - 60):m.end() + 420]
+        # «entre el 14 y el 23 de diciembre de 2026», «del 30 de noviembre al 4 de diciembre de 2026»
+        c = re.search(r'(?i)(?:entre|desde|del?)\s+(?:el\s+)?(?:d[íi]a\s+)?(?:\w+\s+)?(\d{1,2})(?:\s+de\s+(\w+))?\s+(?:y|al?|hasta)\s+(?:el\s+)?(?:d[íi]a\s+)?(?:\w+\s+)?' + FECHA, z)
+        if c and (not c[2] or c[2].lower() in MESES): x = (iso(c[1], c[2] or c[4], c[5]), iso(c[3], c[4], c[5]))
+        else:
+            l = list(re.finditer('(?i)' + FECHA, z)); x = ('', '')
+            for a, b in zip(l, l[1:]):
+                if re.search(r'(?i)\b(hasta|al?)\b', z[a.end():b.start()]) and b.start() - a.end() < 90: x = (iso(*a.groups()), iso(*b.groups())); break
+        if x[0] and x[1] and x[0] <= x[1] and (date.fromisoformat(x[1]) - date.fromisoformat(x[0])).days <= 120 and x not in out: out.append(x)
+    return out
+
+def entero(u, base=SFE): return html.unescape(u) if u.startswith('http') else base + html.unescape(u)
+
+def lista_jueces(h):
+    """Los llamados de la Circunscripción 2 (Rosario). Los generales para varias circunscripciones también figuran ahí."""
+    out, dentro = [], False
+    for l in renglones(h):
+        m = re.match(r'\[\[(.*)\|(.*)\]\]$', l); n = re.search(r'(?i)circunscripci[óo]n\s*n[^\d]{0,4}(\d)\s*(?::|con sede)', m[2] if m else l)
+        if n: dentro = n[1] == '2'; continue
+        if m and dentro and re.search(r'/content/view/full/\d+', m[1]) and re.match(r'(?i)\W*(juez|jueces|juezas?|vocal)', m[2]):
+            u = entero(m[1]); i = re.search(r'full/(\d+)', u)[1]
+            if i not in {x['id'] for x in out}: out.append({'id': i, 'titulo': m[2].strip(), 'url': u})
+    return out
+
+def documentos(h):
+    """Enlaces a los archivos de un concurso: los viejos bajan directo y los nuevos pasan por una página intermedia."""
+    out = []
+    for m in renglones(h):
+        if m.startswith('[[') and re.search(r'/content/download/|/Archivos/', m):
+            u, t = m[2:-2].rsplit('|', 1); u = entero(u.strip())
+            if u not in [x[1] for x in out]: out.append([t.strip() or 'Documento', u])
+    return out[:30]
+
+LEIDOS = {}
+def texto_de(u):
+    """Texto de un documento de la Provincia, aunque el enlace lleve a la página que lo contiene."""
+    if u not in LEIDOS:
+        d = bajar(urllib.parse.quote(u, safe=':/?&=%#+,()'))
+        if not d.startswith(b'%PDF'):
+            x = next((e[1] for e in documentos(d.decode('utf-8', 'replace')) if '/content/download/' in e[1]), '')
+            if not x: raise RuntimeError('no se encontró el archivo')
+            d = bajar(urllib.parse.quote(x.replace('#', '%23'), safe=':/?&=%+,()'))
+            if not d.startswith(b'%PDF'): raise RuntimeError('el archivo no es un PDF')
+        LEIDOS[u] = leer_pdf(d)
+    return LEIDOS[u]
+
+def lista_mpd(h):
+    out = []
+    for c in re.split(r'(?i)<div[^>]*class="[^"]*sub-card-noticia', h)[1:]:
+        t = re.search(r'(?is)<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', c); f = re.search(r'(\d\d)/(\d\d)/(\d{4})', re.sub(r'<[^>]+>', ' ', c.split('</h2>')[0]))
+        if not t: continue
+        x = re.search(r'(?is)class="news-entry[^"]*"[^>]*>(.*?)</div>', c)
+        out.append({'id': t[1].rstrip('/').rsplit('/', 1)[-1][:120], 'titulo': limpio(t[2]), 'url': entero(t[1], MPD), 'fecha': f'{f[3]}-{f[2]}-{f[1]}' if f else '', 'texto': limpio(x[1])[:900] if x else ''})
+    return out
+
+def limpio(h): return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', h))).strip()
+
+def detalle_mpd(c, h):
+    b = re.search(r'(?is)class="news-entry[^"]*"[^>]*>(.*)', h); b = re.split(r'(?i)<footer|class="[^"]*section-title', b[1])[0] if b else ''
+    t = limpio(re.sub(r'(?i)</(p|li|div|h\d)>|<br\s*/?>', '. ', b)); t = re.sub(r'([.:;,])\s*\.(?=\s|$)', r'\1', t)[:12000]
+    c['docs'] = [[limpio(m[2]) if not limpio(m[2]).startswith('http') and limpio(m[2]) else 'Documento', entero(m[1], MPD)] for m in re.finditer(r'(?is)<a[^>]*href="([^"]+\.(?:pdf|docx?|odt|xlsx?)[^"]*)"[^>]*>(.*?)</a>', b)][:20]
+    p = next((x.strip() for x in re.split(r'(?<=[a-záéíóú0-9)])\.\s+(?=[A-ZÁÉÍÓÚ])', t) if re.search(r'(?i)(poseer|t[íi]tulo)', x) and re.search(r'(?i)t[íi]tulo', x)), '')
+    c['pide'] = p[-400:]; x = plazos(c['texto'] + '. ' + t)
+    if len(x) == 1: c['desde'], c['hasta'] = x[0]
+
+def revisa_jueces(ant, hoy, r, avisos):
+    l = lista_jueces(pagina(JUE, 'IRCUNSCRIPCI')); vs = {c['id']: c for c in ant.get('jueces', [])}; base = 'jueces' not in ant
+    if not l: raise RuntimeError('no se pudo interpretar la lista')
+    mal = 0
+    for c in l:
+        v = vs.get(c['id'], {}); c['visto'] = v.get('visto', hoy)
+        if base or v.get('base'): c['base'] = 1
+        try: c['docs'] = documentos(bajar(c['url'].replace('(subtema)', '')).decode('utf-8', 'replace'))
+        except Exception: c['docs'] = v.get('docs', []); mal += 1
+        for k in ('desde', 'hasta', 'leido'):
+            if v.get(k): c[k] = v[k]
+        # el plazo está en el PDF del llamado; se busca una vez y de nuevo si cambian los documentos
+        cl = '|'.join(sorted(u for _, u in c['docs']))
+        if c['docs'] and v.get('leido') != cl:
+            es = lambda d: re.sub(r'[-_]', ' ', d[0] + ' ' + urllib.parse.unquote(d[1]).rsplit('/', 1)[-1])
+            orden = sorted((d for d in c['docs'] if re.search(r'(?i)llamado|inscripci|prorrog|pr[óo]rrog', es(d))), key=lambda d: (0 if re.search(r'(?i)pr[óo]rrog', es(d)) else 1 if re.match(r'(?i)\W*llamado', es(d)) else 2)); ok = True
+            for d in orden[:4]:
+                try: x = plazos(texto_de(d[1]))
+                except Exception as e: ok = False; print('jueces', c['id'], d[1][-60:], str(e)[:80]); continue
+                if len(x) == 1: c['desde'], c['hasta'] = x[0]; break
+            if ok or c.get('hasta'): c['leido'] = cl
+        t = 'Jueces, Circunscripción 2: '
+        if not base and not v: avisos.append(f"{t}concurso nuevo, {c['titulo']}." + (f" Inscripción del {c['desde']} al {c['hasta']}." if c.get('hasta') else '') + f" {c['url']}")
+        elif v.get('docs'):
+            for n, u in c['docs']:
+                if u not in [x[1] for x in v['docs']]: avisos.append(f"{t}{c['titulo']}, se publicó «{n}». {u}")
+            if v.get('hasta') and v['hasta'] != c.get('hasta'): avisos.append(f"{t}{c['titulo']}, cambió el plazo: hasta el {c['hasta']}.")
+    if mal == len(l): raise RuntimeError('no se pudo abrir ningún concurso')
+    r['jueces'] = l
+
+def revisa_mpd(ant, hoy, r, avisos):
+    l = lista_mpd(pagina(f'{MPD}/prensa-comunication/noticias?categoriaSlug=concursos', 'sub-card-noticia')); vs = {c['id']: c for c in ant.get('mpd', [])}; base = 'mpd' not in ant
+    if not l: raise RuntimeError('no se pudo interpretar la lista')
+    for c in l:
+        v = vs.get(c['id'], {}); c['visto'] = v.get('visto', hoy)
+        if base or v.get('base'): c['base'] = 1
+        x = plazos(c['texto'])
+        if len(x) == 1: c['desde'], c['hasta'] = x[0]
+        try: detalle_mpd(c, bajar(c['url']).decode('utf-8', 'replace'))
+        except Exception:
+            for k in ('docs', 'pide', 'desde', 'hasta'):
+                if v.get(k): c.setdefault(k, v[k])
+        c.setdefault('docs', [])
+        if not base and not v: avisos.append(f"Concursos del MPD, novedad: {c['titulo']}." + (f" Inscripción hasta el {c['hasta']}." if c.get('hasta') else '') + f" {c['url']}")
+        elif v.get('hasta') and v['hasta'] != c.get('hasta') and c.get('hasta'): avisos.append(f"MPD, {c['titulo']}: cambió el plazo, ahora hasta el {c['hasta']}.")
+    # la página muestra solo las últimas noticias: las que ya no figuran quedan guardadas un año
+    r['mpd'] = (l + [c for i, c in vs.items() if i not in {x['id'] for x in l} and c.get('fecha', '') >= (AHORA.date() - timedelta(days=365)).isoformat()])[:60]
+
 def main(sal):
     f = Path(sal); ant = json.loads(f.read_text('utf-8')) if f.exists() else {}
     hoy = AHORA.date().isoformat(); r = {'revisado': AHORA.isoformat(timespec='minutes'), 'errores': [], 'mpa': ant.get('mpa', []), 'magistratura': ant.get('magistratura', [])}; avisos = []
@@ -152,8 +278,7 @@ def main(sal):
         for c in l:
             v = vs.get(c['url']); c['visto'] = v['visto'] if v else hoy
             try:
-                d = [(m.split('|', 1)[1][:-2].strip(), m[2:].split('|')[0]) for m in renglones(bajar(c['url'].replace('(subtema)', '')).decode('utf-8', 'replace')) if m.startswith('[[') and '/content/download/' in m]
-                c['docs'] = [[t or 'Documento', u if u.startswith('http') else 'https://www.santafe.gov.ar' + u] for t, u in d][:30]
+                c['docs'] = documentos(bajar(c['url'].replace('(subtema)', '')).decode('utf-8', 'replace'))
             except Exception: c['docs'] = v.get('docs', []) if v else []
             if vs and not v: avisos.append(f"Fiscales y Defensores, concurso nuevo: {c['titulo']}. {c['url']}")
             elif v and v.get('docs'):
@@ -161,8 +286,13 @@ def main(sal):
                     if u not in [x[1] for x in v['docs']]: avisos.append(f"{c['titulo']}: se publicó «{t}». {u}")
         r['magistratura'] = l
     except Exception as e: r['errores'].append('Consejo de la Magistratura: ' + str(e)[:160])
+    for n, k, fn in (('Jueces', 'jueces', revisa_jueces), ('MPD', 'mpd', revisa_mpd)):
+        try: fn(ant, hoy, r, avisos)
+        except Exception as e:
+            r['errores'].append(f'{n}: {str(e)[:160]}')
+            if k in ant: r[k] = ant[k]
     f.write_text(json.dumps(r, ensure_ascii=False, indent=1), 'utf-8')
-    Path('avisos.txt').write_text('\n'.join('- ' + a for a in avisos), 'utf-8'); print(len(r['mpa']), len(r['magistratura']), r['errores'], avisos)
+    Path('avisos.txt').write_text('\n'.join('- ' + a for a in avisos), 'utf-8'); print(len(r['mpa']), len(r['magistratura']), len(r.get('jueces', [])), len(r.get('mpd', [])), r['errores'], avisos)
     if len(r['errores']) and not r['mpa'] and not r['magistratura']: sys.exit(1)
 
 if __name__ == '__main__': main(sys.argv[1])

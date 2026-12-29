@@ -48,7 +48,7 @@ export const sinCita = (b) => { const c = b.cloneNode(true); c.querySelectorAll(
 export function items(id, todo) {
   const o = [], S = C.S; for (const m of [...S.marcas, ...C.marcasDe(C.nom('docs', id))]) if (m.doc === id && (todo || m.nota.trim())) o.push({ p: m.p, y: m.r[0]?.[1] || 0, tx: todo ? m.t || 'Recuadro' : m.nota, nota: todo ? m.nota : '', k: todo ? C.COL[m.color] : 'Comentario', c: m.color, tipo: 'm', id: m.id, de: m.de });
   for (const r of S.resumenes) { if (!r.html.includes(id)) continue; const d = new DOMParser().parseFromString(r.html, 'text/html'); d.querySelectorAll(BL).forEach((b, n) => { const ci = [...b.querySelectorAll('.ci')].filter((x) => x.dataset.doc === id && x.closest(BL) === b), tx = sinCita(b), w = { tx, k: `En «${r.titulo || 'Sin título'}»`, tipo: 'r', id: r.id, n, t: b.dataset.t, de: r.de }; if (!tx) return;
-    if (ci.length) ci.forEach((x) => o.push({ ...w, p: +x.dataset.p, a: x.dataset.a, b: x.dataset.b, q: tx.replace(/^(Regla|Excepción|Plazo|Jurisprudencia|Duda):\s*/, '') })); else if (b.dataset.o === id) o.push({ ...w, p: +b.dataset.op, a: b.dataset.a, b: b.dataset.b, solo: 1 }); }); }
+    if (ci.length) ci.forEach((x) => o.push({ ...w, p: +x.dataset.p, a: x.dataset.a, b: x.dataset.b, q: C.sinCol(tx) })); else if (b.dataset.o === id) o.push({ ...w, p: +b.dataset.op, a: b.dataset.a, b: b.dataset.b, solo: 1 }); }); }
   for (const t of S.tarjetas) if (t.doc === id && t.pag) o.push({ p: t.pag, q: t.resp, tx: t.preg, k: 'Tarjeta', tipo: 't', id: t.id, de: t.de }); return o;
 }
 let cache = null, reloj;

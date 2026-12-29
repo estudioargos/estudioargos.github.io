@@ -10,6 +10,7 @@ const prov = (n) => `${ARG}/normativa/provincial/ley-${n}-123456789-0abc-defg-${
 /** min: menos artículos que eso significa que la lectura salió mal. */
 export const NORMAS = [
   { id: 'cp', nombre: 'Código Penal', ley: 11179, jur: 'n', min: 330, url: `${ARG}/normativa/nacional/ley-11179-16546/actualizacion`, mod: `${ARG}/normativa/nacional/ley-11179-16546/normas-modifican`, alias: 'c[oó]digo penal(?! de la provincia)' },
+  { id: 'est', nombre: 'Ley de estupefacientes', ley: 23737, jur: 'n', min: 50, url: `${ARG}/normativa/nacional/ley-23737-138/actualizacion`, mod: `${ARG}/normativa/nacional/ley-23737-138/normas-modifican` },
   { id: 'cpp', nombre: 'Código Procesal Penal de Santa Fe', ley: 12734, jur: 'p', min: 400, pj: true, url: prov(12734), alias: 'c[oó]digo procesal penal(?! (?:juvenil|federal|de la naci))' },
   { id: 'mpa', nombre: 'Ley orgánica del MPA', ley: 13013, jur: 'p', min: 60, pj: true, url: prov(13013) },
   { id: 'cppj', nombre: 'Código Procesal Penal Juvenil', ley: 14228, jur: 'p', min: 50, url: prov(14228), alias: 'c[oó]digo procesal penal juvenil' },
@@ -30,7 +31,7 @@ async function textoPdf(b, tope = 14) {
     await corre('pdftoppm', ['-r', '250', '-gray', '-l', String(tope), '-png', f, join(d, 'p')], { timeout: 300000 }); const ls = []; for (const g of (await readdir(d)).filter((x) => x.endsWith('.png')).sort()) ls.push(...(await corre('tesseract', [join(d, g), 'stdout', '-l', 'spa', '--psm', '6'], { maxBuffer: 2e7, timeout: 200000 })).stdout.split('\n')); return { ls, ocr: true };
   } finally { await rm(d, { recursive: true, force: true }); }
 }
-const avisos = [], errores = [];
+const avisos = [], errores = [], PV = 2; // PV: versión del separador; al cambiarla no se confunden sus mejoras con reformas
 /** Un PDF oficial dejado a mano en la carpeta robot (por ejemplo «Texto-Actualizado-Ley-N-12734.pdf»), por si el sitio no responde. */
 async function aMano(n) { const d = fileURLToPath(new URL('.', import.meta.url)), f = (await readdir(d)).filter((x) => /\.pdf$/i.test(x) && x.includes(String(n.ley))).sort().pop(); return f ? (await textoPdf(await readFile(join(d, f)))).ls : null; }
 async function norma(n, v) {
@@ -41,15 +42,15 @@ async function norma(n, v) {
   if (r.sueltas.length) errores.push(`${n.nombre}: ${r.sueltas.length} renglones sin ubicar, por ejemplo «${r.sueltas[0]}»`);
   if (!r.hasta && n.jur === 'n') r.hasta = Math.max(0, ...r.arts.flatMap((a) => [...a.no, ...a.x]).flatMap((x) => [...x.matchAll(/Ley N°?\s*(2\d\.\d{3})/g)].map((m) => +m[1].replace('.', ''))));
   // si cambió la fuente, las diferencias son entre dos ediciones, no reformas
-  const c = cambios(v && !!v.pdf === pdf ? v.arts : null, r.arts, HOY); if (c.length) avisos.push(`${n.nombre}: ${c.length === 1 ? "cambió 1 artículo" : `cambiaron ${c.length} artículos`} en el texto oficial${r.hasta ? `, actualizado hasta la ley ${r.hasta}` : ''}.`);
-  return { id: n.id, nombre: n.nombre, ley: n.ley, hasta: r.hasta, fuente, version, pdf: pdf ? 1 : 0, arts: r.arts, cambio: c.length ? HOY : v?.cambio || '' };
+  const c = cambios(v && !!v.pdf === pdf && v.pv === PV ? v.arts : null, r.arts, HOY); if (c.length) avisos.push(`${n.nombre}: ${c.length === 1 ? "cambió 1 artículo" : `cambiaron ${c.length} artículos`} en el texto oficial${r.hasta ? `, actualizado hasta la ley ${r.hasta}` : ''}.`);
+  return { id: n.id, nombre: n.nombre, ley: n.ley, pv: PV, hasta: r.hasta, fuente, version, pdf: pdf ? 1 : 0, arts: r.arts, cambio: c.length ? HOY : v?.cambio || '' };
 }
 const dentro = (n, ley) => (n?.hasta || 0) >= ley || !!n?.arts.some((a) => [...a.no, ...a.x].some((x) => x.replace(/\./g, '').includes(String(ley))));
-async function nacional(ix, N) {
-  const n = NORMAS[0], h = await pide(n.mod), filas = [...h.matchAll(/<tr\b[\s\S]*?<\/tr>/gi)].map((m) => m[0]); let vio = 0;
+async function nacional(ix, n) {
+  const h = await pide(n.mod), filas = [...h.matchAll(/<tr\b[\s\S]*?<\/tr>/gi)].map((m) => m[0]); let vio = 0;
   for (const f of filas) { const l = renglones(f), m = l.join(' ').match(/^(Ley|Decreto)\s+(\d+)\s*\/\s*(\d{4})/i), d = l.join(' ').match(/(\d\d)-(\d\d)-(\d{4})/), u = f.match(/href="([^"]+)"/)?.[1]; if (!d) continue; vio++; const fecha = `${d[3]}-${d[2]}-${d[1]}`, ley = +m?.[2]; if (!m || fecha < ix.desde || ix.reformas.some((r) => r.norma === n.id && r.ley === ley)) continue;
     const url = u?.startsWith('http') ? u : ARG + u; let q = null; try { q = modifica(renglones(await pide(`${url}/texto`)), n.ley, n.alias); } catch (e) { errores.push(`Ley ${ley}: ${e.message}`); } const r = { norma: n.id, ley, tipo: m[1].toLowerCase(), fecha, url, arts: q?.arts || [], mod: q ? (q.mod ? 1 : 0) : 1 }; ix.reformas.push(r); avisos.push(`${m[1]} ${ley} (${fecha}): ${r.mod ? 'modifica' : 'menciona'} el ${n.nombre}. ${url}`); }
-  if (!vio) throw new Error('no se pudo interpretar la lista de reformas del Código Penal'); ix.nac = HOY;
+  if (!vio) throw new Error('no se pudo interpretar la lista'); ix.nac = HOY;
 }
 let sitioBO = 0; const BOS = [BO, BO.replace('.gob.', '.gov.')];
 /** El sitio de la Provincia responde por dos direcciones: si una falla, sigue con la otra. */
@@ -76,7 +77,7 @@ async function main() {
   await mkdir(join(SAL, 'normas'), { recursive: true }); await mkdir(join(SAL, 'mpa'), { recursive: true });
   const ix = { desde: mas(HOY, -60), reformas: [], normas: [], ...(await lee('normas.json', {})) }, N = {};
   for (const n of NORMAS) { const v = await lee(`normas/${n.id}.json`, null); try { const r = await norma(n, v); N[n.id] = r; if (!r.igual) await pone(`normas/${n.id}.json`, r); delete r.igual; r.rev = HOY; } catch (e) { errores.push(`${n.nombre}: ${e.message}`); if (v) N[n.id] = { ...v, rev: ix.normas.find((x) => x.id === n.id)?.rev }; } }
-  try { await nacional(ix, N); } catch (e) { errores.push(`Reformas nacionales: ${e.message}`); } try { await provincial(ix); } catch (e) { errores.push(`Boletín Oficial de Santa Fe: ${e.message}`); }
+  for (const n of NORMAS.filter((x) => x.mod)) try { await nacional(ix, n); } catch (e) { errores.push(`Reformas de ${n.nombre}: ${e.message}`); } try { await provincial(ix); } catch (e) { errores.push(`Boletín Oficial de Santa Fe: ${e.message}`); }
   for (const r of ix.reformas) r.inc = dentro(N[r.norma], r.ley) ? 1 : 0; ix.reformas.sort((a, b) => a.fecha < b.fecha ? 1 : -1);
   ix.normas = NORMAS.filter((n) => N[n.id]).map((n) => ({ id: n.id, nombre: n.nombre, ley: n.ley, jur: n.jur, hasta: N[n.id].hasta || 0, fuente: N[n.id].fuente, version: N[n.id].version || '', pdf: N[n.id].pdf ? 1 : 0, arts: N[n.id].arts.length, cambio: N[n.id].cambio || '', rev: N[n.id].rev || '' }));
   const m = { l: [], ...(await lee('mpa.json', {})) }; for (const x of m.l.filter((y) => !deFondo(y))) await rm(join(SAL, `mpa/${x.k}.json`), { force: true }); m.l = m.l.filter(deFondo); try { await mpa(m); m.rev = HOY; } catch (e) { errores.push(`Normativa del MPA: ${e.message}`); } await pone('mpa.json', m);

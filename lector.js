@@ -94,6 +94,8 @@ export class Doc {
     const o = new Doc(); o.d = d; const a = await bytesDe(d.id); if (!a) throw Object.assign(new Error('El navegador perdió el archivo de este libro. Sus marcas y resúmenes siguen guardados.'), { falta: true });
     o.txt = new Map((await textosDe(d.id)).map((t) => [t.p, t]));
     if (d.ext === 'pdf') o.pdf = await pdfjs.getDocument(opc(a)).promise; else if (IMG.includes(d.ext)) o.img = await createImageBitmap(new Blob([a], { type: d.mime }));
+    // ancho de la página a tamaño real, en píxeles de pantalla; un escaneo mal medido o una foto se toman como una hoja A4
+    o.real = 794; if (o.pdf) try { const g = await o.pdf.getPage(Math.min(d.paginas || 1, 2)), w = g.getViewport({ scale: 96 / 72 }).width; if (w > 260 && w < 1700) o.real = w; } catch (e) { console.warn(e); }
     return o;
   }
   razon(p) { return this.txt.get(p)?.r || 1.414; }
