@@ -1,4 +1,4 @@
-name: Revisar concursos
+name: Revisar concursos y normas
 on:
   schedule:
     - cron: '17 11 * * *'
@@ -10,19 +10,24 @@ concurrency: concursos
 jobs:
   revisar:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils tesseract-ocr tesseract-ocr-spa
       - name: Traer lo guardado
         run: |
           mkdir -p sal
-          git fetch origin datos && git show FETCH_HEAD:concursos.json > sal/concursos.json || rm -f sal/concursos.json
+          if git fetch origin datos; then git archive FETCH_HEAD | tar -x -C sal; fi
       - run: python3 robot/concursos.py sal/concursos.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Normas, boletines y documentos del MPA
+        run: node robot/normas.mjs sal || echo "No se pudieron actualizar las normas"
       - name: Guardar
         run: |
           cd sal && git init -q -b datos && git config user.name concursos && git config user.email concursos@users.noreply.github.com
-          git add concursos.json && git commit -qm "Revisado"
+          git add -A && git commit -qm "Revisado"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" datos
       - name: Avisar
         env:
