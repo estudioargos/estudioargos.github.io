@@ -59,18 +59,9 @@ export function separa(ls) {
 }
 
 /* ---------- Corte Suprema de Justicia de la Nación ---------- */
-const EXP = /^([A-Z]{2,4})\s+(\d{1,6})\/(\d{4})((?:\/[A-Z0-9]+)*)$/, SJ = 'https://sjconsulta.csjn.gov.ar/sjconsulta/';
-/** Causas de tribunales penales por su sigla y, si no, por la carátula y el resumen. */
-export function penalCSJN(x) {
-  const [, s, , , r] = x.e.match(EXP) || []; if (/^(CCC|CFP|CPE|CFC)$/.test(s) || /\/TO\d/.test(r || '')) return true; const c = llano(x.c), t = llano(`${x.t} ${x.tx || ''}`);
-  if (/\bimputad|\bcausa n|extradicion|habeas corpus|recurso de casacion penal/.test(c) || (DELITO.test(c) && !/ c\/ /.test(c))) return true; if (/ c\/ /.test(c)) return false;
-  return [/\bimputad/, /\bcondenad/, /accion penal/, /\bdelitos?\b/, /pena de|penas? de prision|prision perpetua/, /sobresei|procesamiento/, /casacion penal|camara federal de casacion/, /tribunal oral/, /codigo penal|procesal penal/, /ministerio publico fiscal|recurso fiscal|\bdefensa\b/].filter((q) => q.test(t)).length >= 3;
-}
-/** Tarjetas de la página de novedades. lineas: función que pasa HTML a renglones. */
-export function novedadesCSJN(h, lineas) {
-  h = h.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' '); const k = [...h.matchAll(/>\s*(\d\d\/\d\d\/\d{4})\s*(?:&nbsp;)?\s*</g)].map((m) => [m.index + 1, m[1]]), v = new Map();
-  k.forEach(([i, f], n) => { const seg = h.slice(i, k[n + 1]?.[0]), ls = lineas(seg).filter((l) => !/^(ver )?(fallo|n[uú]cleo|mostrar (?:m[aá]s|menos)|\d\d\/\d\d\/\d{4})$/i.test(l)), e = ls.findIndex((l) => EXP.test(l)); if (e < 2) return;
-    const id = seg.match(/idDocumento\W{1,8}(\d{4,9})/i)?.[1] || seg.match(/verDocumento\w*\W{1,4}(\d{4,9})/i)?.[1] || '', x = { k: ls[e].replace(/[^A-Z0-9]+/g, '-').slice(0, 60) + '-' + iso(f).replace(/-/g, ''), f: iso(f), t: ls[0].slice(0, 300), c: ls[e - 1].slice(0, 500), e: ls[e], u: id ? `${SJ}documentos/verDocumentoByIdLinksJSP.html?idDocumento=${id}` : `${SJ}novedades/consulta.html`, tx: ls.slice(1, e - 1).join(' ').slice(0, 9000) };
-    const y = v.get(x.k); if (!y || (!/idDocumento/.test(y.u) && id)) v.set(x.k, x); });
-  return [...v.values()];
+const SJ = 'https://sjconsulta.csjn.gov.ar/sjconsulta/', limpia = (t) => String(t || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+/** Una novedad del listado de la Corte: queda la ficha solo si la Corte la clasificó como penal, por materia o por secretaría. */
+export function fichaCSJN(r) {
+  const f = iso(r?.fecha), id = String(r?.codigo ?? ''); if (!f || !/^\d{4,12}$/.test(id) || !/\bpenal\b/.test(llano(`${r.materia} ${r.materiaSecretaria}`))) return null;
+  const m = limpia(r.materia).split(/\s+-\s+/).filter(Boolean).map((x) => x[0] + x.slice(1).toLowerCase()).join(' · '); return { k: id, f, t: limpia(r.titulo).slice(0, 300) || 'Sin título', c: limpia(r.caratula).slice(0, 500), e: limpia(r.identificadorExpediente).slice(0, 80), m: m.slice(0, 120), u: `${SJ}documentos/verDocumentoByIdLinksJSP.html?idDocumento=${id}` };
 }

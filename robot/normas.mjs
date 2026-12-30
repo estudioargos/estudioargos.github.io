@@ -2,7 +2,7 @@
 // Lo ejecuta GitHub una vez por día después de concursos.py. Uso: node robot/normas.mjs <carpeta>. No usa datos de los usuarios.
 import { mkdir, readFile, writeFile, appendFile, mkdtemp, rm, readdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process'; import { promisify } from 'node:util'; import { join } from 'node:path'; import { tmpdir } from 'node:os'; import { fileURLToPath } from 'node:url'; import net from 'node:net';
-import { renglones, partir, unir, modifica, cambios, tarjetasMPA, deFondo } from './partir.mjs'; import { leerRes } from '../resol.mjs'; import { novedadesCSJN, penalCSJN } from '../juris.mjs';
+import { renglones, partir, unir, modifica, cambios, tarjetasMPA, deFondo } from './partir.mjs'; import { leerRes } from '../resol.mjs'; import { fichaCSJN } from '../juris.mjs';
 const corre = promisify(execFile), SAL = process.argv[2] || 'sal', T0 = Date.now(), TOPE = +(process.env.MINUTOS || 30) * 6e4, queda = () => T0 + TOPE - Date.now(), espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOY = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10), mas = (d, n) => new Date(Date.parse(d + 'T12:00Z') + n * 864e5).toISOString().slice(0, 10);
 const JUS = 'https://www.justiciasantafe.gov.ar', ARG = 'https://www.argentina.gob.ar', BO = 'https://www.santafe.gob.ar/boletinoficial/', MPA = 'https://mpa.santafe.gov.ar';
@@ -73,14 +73,18 @@ async function mpa(m) {
   const falta = m.l.filter((x) => !x.tx && x.u && (x.e || 0) < 3).sort((a, b) => (a.t > b.t) - (a.t < b.t) || b.a - a.a || b.n - a.n); let n = 0;
   for (const x of falta) { if (n >= 40 || queda() < 3 * 6e4) break; n++; try { const { ls, ocr } = await textoPdf(await pide(x.u, true)), ps = unir(ls); if (ps.join('').length < 200) throw new Error('sin texto'); const r = leerRes(`${x.t === 'i' ? 'Instrucción' : 'Resolución'} FG ${x.n}/${x.a}`, ps.join('\n'), ocr); await pone(`mpa/${x.k}.json`, { k: x.k, d: x.d, u: x.u, ocr: ocr ? 1 : 0, fe: r.fe || '', x: ps }); Object.assign(x, { tx: 1, fe: r.fe || '', fm: r.fm || '', cf: r.cf || '' }); delete x.e; } catch (e) { x.e = (x.e || 0) + 1; } }
 }
-/** Fallos penales que destaca la Corte Suprema en sus novedades. Se guarda la ficha y el enlace, no el resumen. */
+/** Fallos penales que destaca la Corte Suprema en sus novedades. Se guarda la ficha y el enlace, no el resumen. La primera vez recorre todo el listado; después, hasta encontrar lo ya visto. */
 async function csjn() {
-  const v = { l: [], ...(await lee('fallos.json', {})) }, base = !v.desde; delete v.error; delete v.muestra; try {
-    const h = await pide('https://sjconsulta.csjn.gov.ar/sjconsulta/novedades/consulta.html'), t = novedadesCSJN(h, renglones); if (!t.length) { v.muestra = h.slice(Math.max(0, h.search(/\d\d\/\d\d\/\d{4}/) - 300)).slice(0, 5000); throw new Error('no se pudo interpretar la página de novedades'); }
-    const sin = t.find((x) => !/idDocumento/.test(x.u)); if (sin) { const i = h.indexOf(sin.e); v.muestra = h.slice(Math.max(0, i - 200), i + 3500); } v.leidos = t.map((x) => `${x.f} ${x.e} ${penalCSJN(x) ? 'penal' : 'no'}`);
-    const ya = new Map(v.l.map((x) => [x.k, x])); for (const x of t.filter(penalCSJN)) { const { tx, ...f } = x; if (!ya.has(f.k) && !base) avisos.push(`Fallo penal de la Corte Suprema, ${f.f.split('-').reverse().join('/')}: ${f.t}. ${f.c}. ${f.u}`); ya.set(f.k, { ...ya.get(f.k), ...f }); }
-    v.l = [...ya.values()].sort((a, b) => b.f.localeCompare(a.f)).slice(0, 1500); v.desde ||= t.map((x) => x.f).sort()[0]; v.rev = HOY;
-  } catch (e) { v.error = e.message; errores.push(`Novedades de la Corte Suprema: ${e.message}`); } await pone('fallos.json', v); console.log('CSJN', v.l.length, v.leidos);
+  const v = { l: [], ...(await lee('fallos.json', {})) }, base = !v.desde; delete v.error; delete v.muestra; delete v.leidos; try {
+    const ya = new Map(v.l.map((x) => [x.k, x])); let n = 0, fin = ''; for (let i = 0; i < 1000; i += 10) {
+      const t = await pide(`https://sjconsulta.csjn.gov.ar/sjconsulta/novedades/paginarNovedades.html?indice=${i}`); let r; try { r = JSON.parse(t).Records; } catch { r = null; } if (!Array.isArray(r)) { v.muestra = t.slice(0, 1500); throw new Error('cambió el listado de novedades'); }
+      if (!r.length) break; n += r.length; fin = String(r.at(-1).fecha || '').split('/').reverse().join('-');
+      for (const f of r.map(fichaCSJN).filter(Boolean)) { if (!ya.has(f.k) && !base) avisos.push(`Fallo penal de la Corte Suprema, ${f.f.split('-').reverse().join('/')}: ${f.t}. ${f.c}. ${f.u}`); ya.set(f.k, f); }
+      // vuelve a mirar los últimos dos meses, por si la Corte cargó algo después
+      if (!base && fin && fin < new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10)) break; await new Promise((q) => setTimeout(q, 400));
+    }
+    if (!n) throw new Error('el listado de novedades vino vacío'); v.l = [...ya.values()].sort((a, b) => b.f.localeCompare(a.f) || +b.k - +a.k).slice(0, 2000); v.desde ||= fin; v.rev = HOY; console.log('CSJN: leídas', n, 'penales', v.l.length);
+  } catch (e) { v.error = e.message; errores.push(`Novedades de la Corte Suprema: ${e.message}`); } await pone('fallos.json', v);
 }
 async function main() {
   await mkdir(join(SAL, 'normas'), { recursive: true }); await mkdir(join(SAL, 'mpa'), { recursive: true });
