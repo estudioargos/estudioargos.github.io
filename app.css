@@ -146,3 +146,5 @@ fieldset{border:1px solid var(--linea);border-radius:9px;padding:12px 14px;margi
 .lres{display:grid;gap:10px;max-height:56vh;overflow:auto;padding:2px}.rres{border:1px solid var(--linea);border-radius:10px;padding:10px 12px;display:grid;gap:8px;min-width:0}.rres .f{min-width:0}.rres .cor{min-width:0}.cres{display:grid;grid-template-columns:2fr .8fr .8fr 1.2fr 1.8fr;gap:8px}.cres label{min-width:0}.cres input,.cres select{width:100%;min-width:0}.pc{font-size:14px;display:inline-flex;gap:6px;align-items:center}.dup:not([hidden]){margin:0}.rres .r[hidden]{display:none}
 @media(max-width:760px){.cres{grid-template-columns:1fr 1fr}.cres label:first-child,.cres label:last-child{grid-column:1/-1}}
 @media(max-width:760px){.agr{order:-1}}
+.gvc{padding:9px 14px;border-bottom:1px solid var(--linea);flex:none}
+.pas{margin:0;padding-left:22px;display:grid;gap:14px}.pas li{padding-left:4px}.fsf{padding:9px 4px;border-bottom:1px solid var(--linea);align-items:flex-start}#fpeg{width:100%;margin:8px 0}#bon3:not(:empty){margin-bottom:22px}

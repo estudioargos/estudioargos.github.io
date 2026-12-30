@@ -63,6 +63,13 @@ export async function agregar(file, avance, extra = {}) {
   await guardar('archivos', { id, blob: new Blob([await file.arrayBuffer()], { type: file.type }) }); await guardar('docs', d);
   return d;
 }
+/** Renglones de un PDF con texto, para leerlo por partes. corto: el renglón no llega al margen, así que ahí termina el párrafo. */
+export async function renglonesPdf(u8, avance) {
+  const pdf = await pdfjs.getDocument(opc(u8)).promise, out = []; try { for (let p = 1; p <= pdf.numPages; p++) { avance?.(p, pdf.numPages); const g = await pdf.getPage(p), its = (await g.getTextContent()).items.filter((i) => i.str).map((i) => ({ s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.hypot(i.transform[2], i.transform[3]) || 10 })), ls = []; g.cleanup();
+    for (const i of its) { const l = ls.find((q) => Math.abs(q.y - i.y) < Math.max(q.h, i.h) * .45); if (l) { l.i.push(i); l.h = Math.max(l.h, i.h); } else ls.push({ y: i.y, h: i.h, i: [i] }); }
+    ls.sort((a, b) => b.y - a.y); let y0 = 0, h0 = 0; for (const l of ls) { l.i.sort((a, b) => a.x - b.x); let t = '', f = null; for (const i of l.i) { if (f !== null && i.x - f > l.h * .16 && !/\s$/.test(t) && !/^\s/.test(i.s)) t += ' '; t += i.s; f = i.x + i.w; } t = t.replace(/\s+/g, ' ').trim(); if (!t) continue; if (y0 && y0 - l.y > Math.max(h0, l.h) * 2.1) out.push({ t: '', p }); out.push({ t, p, x1: Math.max(...l.i.filter((i) => i.s.trim()).map((i) => i.x + i.w)) }); y0 = l.y; h0 = l.h; } } } finally { pdf.loadingTask.destroy(); }
+  const m = out.filter((l) => l.x1).map((l) => l.x1).sort((a, b) => a - b), der = m[Math.floor(m.length * .9)] || 0; return out.map(({ t, p, x1 }) => ({ t, p, corto: x1 === undefined ? undefined : x1 < der * .88 }));
+}
 const opc = (data) => ({ data, standardFontDataUrl: base + 'standard_fonts/', isEvalSupported: false, enableXfa: false });
 async function palabrasPdf(g, v) {
   const t = await g.getTextContent(), out = [];
