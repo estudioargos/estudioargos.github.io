@@ -73,6 +73,12 @@ async function mpa(m) {
   const falta = m.l.filter((x) => !x.tx && x.u && (x.e || 0) < 3).sort((a, b) => (a.t > b.t) - (a.t < b.t) || b.a - a.a || b.n - a.n); let n = 0;
   for (const x of falta) { if (n >= 40 || queda() < 3 * 6e4) break; n++; try { const { ls, ocr } = await textoPdf(await pide(x.u, true)), ps = unir(ls); if (ps.join('').length < 200) throw new Error('sin texto'); const r = leerRes(`${x.t === 'i' ? 'Instrucción' : 'Resolución'} FG ${x.n}/${x.a}`, ps.join('\n'), ocr); await pone(`mpa/${x.k}.json`, { k: x.k, d: x.d, u: x.u, ocr: ocr ? 1 : 0, fe: r.fe || '', x: ps }); Object.assign(x, { tx: 1, fe: r.fe || '', fm: r.fm || '', cf: r.cf || '' }); delete x.e; } catch (e) { x.e = (x.e || 0) + 1; } }
 }
+/** ¿Se llega desde GitHub a las bases públicas de fallos? Solo mira y anota el resultado; todavía no trae fallos. */
+const BASES = [['sf-reglas', 'https://portal.justiciasantafe.gov.ar/robots.txt'], ['sf-fallo', 'https://portal.justiciasantafe.gov.ar/bdj/index.php?pg=bus&m=busqueda&c=busqueda&a=get&id=55591', /Texto del fallo/i], ['sf-acuerdos', `${JUS}/index.php/indice_de_causas/22-12-2026/`, /ACUERDO DEL/i], ['csjn-reglas', 'https://sjconsulta.csjn.gov.ar/robots.txt'], ['csjn-novedades', 'https://sjconsulta.csjn.gov.ar/sjconsulta/novedades/consulta.html', /N[úu]cleo/i]];
+async function pruebaFallos() {
+  return Promise.all(BASES.map(async ([k, u, re]) => { const t = Date.now(), seg = () => Math.round((Date.now() - t) / 1000);
+    try { const r = await fetch(u, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(60000) }), b = Buffer.from(await r.arrayBuffer()), h = letras(b, r.headers.get('content-type') || ''); return { k, codigo: r.status, seg: seg(), largo: h.length, ...(re ? { sirve: re.test(h) } : { txt: r.ok ? h.slice(0, 400) : '' }) }; } catch (e) { return { k, seg: seg(), error: String(causa(e)).slice(0, 120) }; } }));
+}
 async function main() {
   await mkdir(join(SAL, 'normas'), { recursive: true }); await mkdir(join(SAL, 'mpa'), { recursive: true });
   const ix = { desde: mas(HOY, -60), reformas: [], normas: [], ...(await lee('normas.json', {})) }, N = {};
@@ -81,6 +87,7 @@ async function main() {
   for (const r of ix.reformas) r.inc = dentro(N[r.norma], r.ley) ? 1 : 0; ix.reformas.sort((a, b) => a.fecha < b.fecha ? 1 : -1);
   ix.normas = NORMAS.filter((n) => N[n.id]).map((n) => ({ id: n.id, nombre: n.nombre, ley: n.ley, jur: n.jur, hasta: N[n.id].hasta || 0, fuente: N[n.id].fuente, version: N[n.id].version || '', pdf: N[n.id].pdf ? 1 : 0, arts: N[n.id].arts.length, cambio: N[n.id].cambio || '', rev: N[n.id].rev || '' }));
   const m = { l: [], ...(await lee('mpa.json', {})) }; for (const x of m.l.filter((y) => !deFondo(y))) await rm(join(SAL, `mpa/${x.k}.json`), { force: true }); m.l = m.l.filter(deFondo); try { await mpa(m); m.rev = HOY; } catch (e) { errores.push(`Normativa del MPA: ${e.message}`); } await pone('mpa.json', m);
+  ix.prueba = await pruebaFallos(); console.log('PRUEBA DE FALLOS', JSON.stringify(ix.prueba));
   await pone('normas.json', { ...ix, revisado: new Date().toISOString(), errores }); if (avisos.length) await appendFile('avisos.txt', `\n${avisos.slice(0, 40).map((a) => '- ' + a).join('\n')}\n`);
   console.log(ix.normas.map((n) => `${n.id}:${n.arts}`).join(' '), '| reformas', ix.reformas.length, '| MPA', m.l.length, 'con texto', m.l.filter((x) => x.tx).length, '| errores', errores);
 }
