@@ -151,12 +151,12 @@ def plazos(t):
 def entero(u, base=SFE): return html.unescape(u) if u.startswith('http') else base + html.unescape(u)
 
 def lista_jueces(h):
-    """Los llamados de la Circunscripción 2 (Rosario). Los generales para varias circunscripciones también figuran ahí."""
+    """Los llamados para jueces penales de la Circunscripción 2 (Rosario). Los generales para varias circunscripciones también figuran ahí."""
     out, dentro = [], False
     for l in renglones(h):
         m = re.match(r'\[\[(.*)\|(.*)\]\]$', l); n = re.search(r'(?i)circunscripci[óo]n\s*n[^\d]{0,4}(\d)\s*(?::|con sede)', m[2] if m else l)
         if n: dentro = n[1] == '2'; continue
-        if m and dentro and re.search(r'/content/view/full/\d+', m[1]) and re.match(r'(?i)\W*(juez|jueces|juezas?|vocal)', m[2]):
+        if m and dentro and re.search(r'/content/view/full/\d+', m[1]) and re.match(r'(?i)\W*(juez|jueces|juezas?|vocal)', m[2]) and re.search(r'(?i)\bpena(l|les)\b', m[2]):
             u = entero(m[1]); i = re.search(r'full/(\d+)', u)[1]
             if i not in {x['id'] for x in out}: out.append({'id': i, 'titulo': m[2].strip(), 'url': u})
     return out
@@ -223,7 +223,7 @@ def revisa_jueces(ant, hoy, r, avisos):
                 except Exception as e: ok = False; print('jueces', c['id'], d[1][-60:], str(e)[:80]); continue
                 if len(x) == 1: c['desde'], c['hasta'] = x[0]; break
             if ok or c.get('hasta'): c['leido'] = cl
-        t = 'Jueces, Circunscripción 2: '
+        t = 'Jueces penales, Circunscripción 2: '
         if not base and not v: avisos.append(f"{t}concurso nuevo, {c['titulo']}." + (f" Inscripción del {c['desde']} al {c['hasta']}." if c.get('hasta') else '') + f" {c['url']}")
         elif v.get('docs'):
             for n, u in c['docs']:

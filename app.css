@@ -149,3 +149,6 @@ fieldset{border:1px solid var(--linea);border-radius:9px;padding:12px 14px;margi
 .gvc{padding:9px 14px;border-bottom:1px solid var(--linea);flex:none}
 .pas{margin:0;padding-left:22px;display:grid;gap:14px}.pas li{padding-left:4px}.fsf{padding:9px 4px;border-bottom:1px solid var(--linea);align-items:flex-start}#fpeg{width:100%;margin:8px 0}#bon3:not(:empty){margin-bottom:22px}
 .unav{border:1px solid var(--linea);border-radius:10px;padding:10px 14px;margin:4px 0 10px}.unav p{margin:8px 0}
+.vlo{gap:4px;margin-bottom:8px;flex-wrap:wrap}.obt{border:0;background:none;text-align:left;padding:4px 0;display:flex;gap:8px;align-items:baseline;color:inherit;min-width:0;cursor:pointer}.obt b{font-weight:600;overflow-wrap:anywhere}.obt:hover b{color:var(--ac)}.obt .fl{display:inline-flex;align-self:center;transition:transform .15s;transform:rotate(-90deg);flex:none}.obt .fl svg{width:16px;height:16px}.obt[aria-expanded=true] .fl{transform:none}
+.tms{margin:0 0 6px 46px;border-left:2px solid var(--linea);padding-left:12px}.vde .tmr td{border-top:0;background:#fafbfe}.vde .tmr td[data-c=nombre]{padding-left:34px}.clib{grid-template-columns:1.5fr 2.4fr .7fr .8fr 1.2fr}.rres .chip{white-space:normal;text-align:left;border:1px solid var(--linea)}
+@media(max-width:760px){.tms{margin-left:14px}.clib label:nth-child(2){grid-column:1/-1}.vli .obt{grid-column:2}}

@@ -6,7 +6,7 @@ const delLargo = (t) => { const m = llano(t).match(/(\d{1,2})\W{0,3}\s+(?:dias?\
 
 /* ---------- Corte Suprema de Justicia de Santa Fe ---------- */
 const ROT = /^(car[aá]tula|fecha(?: del fallo)?|tribunal|juzgado|jueces|magistrados|fuente|n\W{0,2}\s*(?:de\s+)?(?:expediente|tomo(?:\s*\/\s*a[nñ]o)?|p[aá]gina de (?:inicio|fin)|saij|cuij)|p[aá]g\. de (?:inicio|fin)|a[nñ]o de causa|resoluci[oó]n n\W{0,2}|cita|enlace|jurisprudencia relacionada|texto del fallo|sumarios?(?: del fallo)?(?: \d+)?)\s*(?::|$)\s*(.*)$/i;
-const SENT = /\b(?:AUTOS?|ACUERDOS?|RESOLUCI[OÓ]N)\s+Y\s+SENTENCIAS?\s+N(?:RO|[°º])?\.?\s*(\d{1,5})\s+A[NÑ]O\s+(\d{4})/i, BASURA = /^(p[aá]gina \d+\s*(?:\/|de)\s*\d+|cerrar|salir|seleccionar(?: todos)?|(?:ocultar|ver) sentencia.*|exportar a pdf|imprimir fallos?.*)$/i;
+const SENT = /\b(?:AUTOS?|ACUERDOS?|RESOLUCI[OÓ]N)\s+Y\s+SENTENCIAS?\s+N(?:RO|[°º])?\.?\s*(\d{1,5})\s+A[NÑ]O\s+(\d{4})/i, BASURA = /^(p[aá]gina \d+\s*(?:\/|de)\s*\d+|cerrar|salir|seleccionar(?: todos)?|(?:ocultar|ver) sentencia.*|exportar a pdf|imprimir fallos?.*|© copyright.*)$/i;
 const mayus = (t) => { const l = t.replace(/[^\p{L}]/gu, ''); return l.length > 2 && l.replace(/[^\p{Lu}]/gu, '').length / l.length > .8; };
 const cuerpo = (t) => /\(SECRETARI|^FDO|^TRIBUNAL DE ORIGEN|^CITAS|^TESAURO|DISIDENCIA/i.test(t);
 /** Une los renglones cortados de un PDF en párrafos. corto: el renglón terminó antes del margen. */
@@ -23,16 +23,18 @@ export function esPenal(car, txt = '') {
 }
 /** Qué se resolvió: lo que dice la parte dispositiva de la mayoría. */
 export function resultado(txt) {
-  const t = llano(txt).replace(/\s+/g, ' '), k = [...t.matchAll(/\bresuelven?\s*:?/g)].filter((m) => !/tribunal|camara|alzada|a quo|juez/.test(t.slice(Math.max(0, m.index - 60), m.index))).map((m) => m.index), fd = t.search(/fdo\.? digitalmente|\bfdo\.?:/), i = k.filter((x) => fd < 0 || x < fd).pop() ?? k.pop(); if (i === undefined) return '';
+  const t = llano(txt).replace(/\s+/g, ' '), fd = t.search(/fdo\.? digitalmente|\bfdo\.?:/), pos = (r) => { const k = [...t.matchAll(r)].map((m) => m.index); return k.filter((x) => fd < 0 || x < fd).pop() ?? k[0]; };
+  // en los rechazos la Corte escribe «RESUELVE» y en las sentencias, «RESOLVIÓ»
+  const i = pos(/(?<=corte suprema de justicia(?: de la provincia)?(?: de santa fe)?\W{0,3})(?:resuelve|resolvio)\b/g) ?? pos(/\bresuelven?\s*:/g); if (i === undefined) return '';
   let s = t.slice(i, i + 1400).split(/registrese|registrarlo|hagase saber|fdo\b/)[0]; if (/resuelven?\s*:?\s*asi (?:disponerlo|resolverlo|declararlo)/.test(s)) s = t.slice(Math.max(0, i - 700), i);
-  if (/sustraccion de la materia|materia litigiosa|\babstract[ao]|inoficios/.test(s)) return 'm'; if (/anular el (?:decreto|proveido)/.test(s) || (/bajen los autos/.test(s) && !/sentencia impugnada|procedente/.test(s))) return 'd';
+  if (/sustraccion de la materia|materia litigiosa|\babstract[ao]|inoficios/.test(s)) return 'm'; if (/^\S+\W*(?:\d\W+)?(?:hacer lugar a|aceptar|admitir|rechazar) la (?:excusacion|recusacion)|continue entendiendo|declarar la competencia|conflicto de competencia/.test(s)) return 'o'; if (/anular el (?:decreto|proveido)/.test(s) || (/bajen los autos/.test(s) && !/sentencia impugnada|procedente/.test(s))) return 'd';
   if (/recurso extraordinario/.test(s) && !/recurso de inconstitucionalidad/.test(s)) return /\bconced/.test(s) && !/no conced/.test(s) ? 'c' : 'x';
   if (/(rechaz|desestim|no hacer lugar|inadmisible|mal deducid|denegar)[^.;]{0,80}queja|queja[^.;]{0,60}(inadmisible|rechaz)/.test(s) && !/admitir (?:parcialmente )?la queja/.test(s)) return 'q';
   if (/\bprocedente/.test(s.replace(/improcedente/g, '')) || /\b(anul|revoc|dejar sin efecto)/.test(s)) return 'p';
   if (/(admitir|hacer lugar)[^.;]{0,60}queja|conceder/.test(s)) return 'a'; if (/improcedente|rechaz|desestim|inadmisible/.test(s)) return 'i'; return '';
 }
-export const RESULT = { p: 'Recurso procedente', a: 'Queja admitida', c: 'Recurso extraordinario concedido', q: 'Queja rechazada', i: 'Recurso rechazado', x: 'Recurso extraordinario denegado', d: 'Vuelve al tribunal para nuevo trámite', m: 'Cuestión abstracta' }, rechazo = (r) => /^[qixm]$/.test(r || '');
-const titulo = (s) => s.toLowerCase().replace(/(^|[\s(\-.])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(Y|De|Del|La|Las|Los|En|C\/|S\/|Otros|Otro|E)\b/g, (m) => m.toLowerCase()).replace(/^\p{L}/u, (m) => m.toUpperCase());
+export const RESULT = { p: 'Recurso procedente', a: 'Queja admitida', c: 'Recurso extraordinario concedido', q: 'Queja rechazada', i: 'Recurso rechazado o inadmisible', x: 'Recurso extraordinario denegado', d: 'Vuelve al tribunal para nuevo trámite', m: 'Cuestión abstracta', o: 'Excusación o competencia' }, rechazo = (r) => /^[qixmo]$/.test(r || '');
+const titulo = (s) => s.toLowerCase().replace(/(^|[\s(\-.])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/\b(Y|De|Del|La|Las|Los|En|C\/|S\/|Otros|Otro|E)\b/g, (m, a, i, t) => t[i + m.length] === '.' ? m : m.toLowerCase()).replace(/^\p{L}/u, (m) => m.toUpperCase());
 /** Partes y delito, para que el nombre diga de qué se trata. */
 export function nombreSF(f) {
   const c = f.car.replace(/\s+/g, ' ').trim(), p = c.split(/\s*-\s*(?:RECURSO|QUEJA|JUICIO|DEMANDA|AMPARO)|\s+-[A-ZÁÉÍÓÚÑ]|\s+s\//i)[0].trim(), m = c.match(/CARPETA JUDICIAL.*?\ss\/\s*(.+?)\s*-?\s*(?:s\/\s*(?:QUEJA|RECURSO)|$|\(RECURSO|- APELACION)/i), d = m && !/^(queja|recurso)/i.test(m[1]) ? m[1].replace(/[-\s]+$/, '').toLowerCase() : '', corta = (s, n) => s.length > n ? s.slice(0, n).replace(/[\s,;]+\S*$/, '') + '…' : s;
