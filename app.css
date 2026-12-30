@@ -148,3 +148,4 @@ fieldset{border:1px solid var(--linea);border-radius:9px;padding:12px 14px;margi
 @media(max-width:760px){.agr{order:-1}}
 .gvc{padding:9px 14px;border-bottom:1px solid var(--linea);flex:none}
 .pas{margin:0;padding-left:22px;display:grid;gap:14px}.pas li{padding-left:4px}.fsf{padding:9px 4px;border-bottom:1px solid var(--linea);align-items:flex-start}#fpeg{width:100%;margin:8px 0}#bon3:not(:empty){margin-bottom:22px}
+.unav{border:1px solid var(--linea);border-radius:10px;padding:10px 14px;margin:4px 0 10px}.unav p{margin:8px 0}
